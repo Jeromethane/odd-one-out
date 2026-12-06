@@ -1,3 +1,4 @@
+/* ==========================================================================
    ODD WORD GAME — game.js
    The heart of the game:
      • one central configuration object for all six levels
