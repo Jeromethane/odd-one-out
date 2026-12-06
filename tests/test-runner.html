@@ -31,11 +31,12 @@
   <!-- The real game mount point (hidden). app.js will initialise into it. -->
   <div id="app"></div>
 
-  <!-- Same script order as index.html -->
+  <!-- Same script order as index.html (game.js before statistics.js,
+       because statistics derives its level list from game.js) -->
   <script src="../js/wordbank.js"></script>
   <script src="../js/storage.js"></script>
-  <script src="../js/statistics.js"></script>
   <script src="../js/game.js"></script>
+  <script src="../js/statistics.js"></script>
   <script src="../js/navigation.js"></script>
   <script src="../js/app.js"></script>
 
@@ -159,6 +160,36 @@
       assertEqual(L[1].maxWrong, 2, "Level 1 allowed wrong answers");
       assertEqual(L[2].maxWrong, 2, "Level 2 allowed wrong answers");
       assertEqual(L[3].maxWrong, 2, "Level 3 allowed wrong answers");
+
+      // Levels 4-6: nine words per round (8 main + 1 odd), two wrong allowed.
+      assertEqual(L[4].wordsPerRound, 9, "Level 4 words per round");
+      assertEqual(L[4].mainCount, 8, "Level 4 main-category words");
+      assertEqual(L[4].seconds, 60, "Level 4 time");
+      assertEqual(L[4].required, 7, "Level 4 required correct");
+      assertEqual(L[4].group, "easy", "Level 4 category group");
+      assertEqual(L[4].maxWrong, 2, "Level 4 allowed wrong answers");
+      assertEqual(L[5].wordsPerRound, 9, "Level 5 words per round");
+      assertEqual(L[5].mainCount, 8, "Level 5 main-category words");
+      assertEqual(L[5].seconds, 60, "Level 5 time");
+      assertEqual(L[5].required, 9, "Level 5 required correct");
+      assertEqual(L[5].group, "intermediate", "Level 5 category group");
+      assertEqual(L[5].maxWrong, 2, "Level 5 allowed wrong answers");
+      assertEqual(L[6].wordsPerRound, 9, "Level 6 words per round");
+      assertEqual(L[6].mainCount, 8, "Level 6 main-category words");
+      assertEqual(L[6].seconds, 30, "Level 6 time");
+      assertEqual(L[6].required, 5, "Level 6 required correct");
+      assertEqual(L[6].group, "advanced", "Level 6 category group");
+      assertEqual(L[6].maxWrong, 2, "Level 6 allowed wrong answers");
+
+      // Exactly one odd word per round on every nine-word level.
+      [3, 4, 5, 6].forEach(function (level) {
+        assertEqual(L[level].wordsPerRound - L[level].mainCount, 1,
+          "Level " + level + " has exactly one odd word");
+      });
+
+      // The level list itself is derived from the config.
+      assertEqual(OWG.game.LEVEL_ORDER.join(","), "1,2,3,4,5,6", "level order");
+      assertEqual(OWG.game.LAST_LEVEL, 6, "final level");
     });
 
     /* ======================================================================
@@ -211,7 +242,7 @@
       assert(!OWG.game.EXCLUDED_PAIRS[key], "Excluded pair used: " + key);
     }
 
-    [1, 2, 3].forEach(function (level) {
+    OWG.game.LEVEL_ORDER.forEach(function (level) {
       test("C" + level + "1 — 400 generated rounds are all valid for Level " + level, function () {
         var positions = {};
         var lastMain = null;
@@ -253,7 +284,7 @@
       var originalRandom = Math.random;
       Math.random = function () { return 0; };
       try {
-        [1, 2, 3].forEach(function (level) {
+        OWG.game.LEVEL_ORDER.forEach(function (level) {
           var round = OWG.game.generateRound(level, null);
           checkRoundShape(round, level);
         });
@@ -345,6 +376,21 @@
       assertEqual(OWG.storage.getCompletedLevels().join(","), "1", "completed level recovered from the win");
     });
 
+    test("D8 — attempts for Levels 4-6 are accepted, Level 7 is not", function () {
+      resetStorage();
+      OWG.storage.recordAttempt(makeAttempt(4, "win", 7, 1, 0));
+      OWG.storage.recordAttempt(makeAttempt(5, "loss", 4, 3, 0));
+      OWG.storage.recordAttempt(makeAttempt(6, "win", 5, 0, 0));
+      OWG.storage.recordAttempt(makeAttempt(7, "win", 5, 0, 0)); // no such level
+      assertEqual(OWG.storage.getAttempts().length, 3, "Level 4-6 attempts kept, Level 7 dropped");
+      assertEqual(OWG.storage.getLatestAttempt(4).outcome, "win", "Level 4 latest attempt");
+      assertEqual(OWG.storage.getLatestAttempt(5).outcome, "loss", "Level 5 latest attempt");
+      assertEqual(OWG.storage.getLatestAttempt(6).outcome, "win", "Level 6 latest attempt");
+      assertEqual(OWG.storage.getLatestAttempt(7), null, "Level 7 does not exist");
+      assertEqual(OWG.storage.getCompletedLevels().join(","), "4,6",
+        "wins on Levels 4 and 6 complete those levels");
+    });
+
     /* ======================================================================
        E. STATISTICS & PROGRESSION
        ====================================================================== */
@@ -355,6 +401,9 @@
       assertEqual(OWG.statistics.levelStatus(1), "unlocked", "level 1 status");
       assertEqual(OWG.statistics.levelStatus(2), "locked", "level 2 status");
       assertEqual(OWG.statistics.levelStatus(3), "locked", "level 3 status");
+      assertEqual(OWG.statistics.levelStatus(4), "locked", "level 4 status");
+      assertEqual(OWG.statistics.levelStatus(5), "locked", "level 5 status");
+      assertEqual(OWG.statistics.levelStatus(6), "locked", "level 6 status");
     });
 
     test("E2 — progression unlocks levels only through wins", function () {
@@ -370,12 +419,28 @@
 
       OWG.storage.recordAttempt(makeAttempt(2, "win", 9, 1, 0));
       assertEqual(OWG.statistics.nextLevel(), 3, "next level after winning Level 2");
-      assertEqual(OWG.statistics.unlockedLevels().join(","), "1,2,3", "all unlocked");
+      assertEqual(OWG.statistics.unlockedLevels().join(","), "1,2,3", "Levels 1-3 unlocked");
+      assertEqual(OWG.statistics.levelStatus(4), "locked", "Level 4 still locked");
 
       OWG.storage.recordAttempt(makeAttempt(3, "win", 5, 0, 0));
+      assertEqual(OWG.statistics.nextLevel(), 4, "next level after winning Level 3");
+      assertEqual(OWG.statistics.levelStatus(4), "unlocked", "Level 4 unlocked");
+      assertEqual(OWG.statistics.levelStatus(5), "locked", "Level 5 still locked");
+
+      OWG.storage.recordAttempt(makeAttempt(4, "win", 7, 1, 0));
+      assertEqual(OWG.statistics.nextLevel(), 5, "next level after winning Level 4");
+      assertEqual(OWG.statistics.levelStatus(5), "unlocked", "Level 5 unlocked");
+      assertEqual(OWG.statistics.levelStatus(6), "locked", "Level 6 still locked");
+
+      OWG.storage.recordAttempt(makeAttempt(5, "win", 9, 0, 0));
+      assertEqual(OWG.statistics.nextLevel(), 6, "next level after winning Level 5");
+      assertEqual(OWG.statistics.unlockedLevels().join(","), "1,2,3,4,5,6", "all six unlocked");
+
+      OWG.storage.recordAttempt(makeAttempt(6, "win", 5, 0, 0));
       assertEqual(OWG.statistics.nextLevel(), null, "no next level when everything is done");
-      assertEqual(OWG.statistics.levelsCompleted(), 3, "three levels completed");
+      assertEqual(OWG.statistics.levelsCompleted(), 6, "six levels completed");
       assertEqual(OWG.statistics.homeProgress().nextLevelText, "All levels completed!", "home text");
+      assertEqual(OWG.statistics.homeProgress().totalLevels, 6, "home progress total");
     });
 
     test("E3 — replaying a completed level and losing keeps the unlock", function () {
@@ -392,8 +457,25 @@
       assertEqual(OWG.statistics.formatClock(120), "02:00", "120s");
       assertEqual(OWG.statistics.formatClock(60), "01:00", "60s");
       assertEqual(OWG.statistics.formatClock(65), "01:05", "65s");
+      assertEqual(OWG.statistics.formatClock(30), "00:30", "30s");
       assertEqual(OWG.statistics.formatClock(0), "00:00", "0s");
       assertEqual(OWG.statistics.formatDuration(96), "1 min 36 s", "96s");
+    });
+
+    test("E5 — a pre-Levels-4 save continues at Level 4 without losing data", function () {
+      resetStorage();
+      // What a player who finished the original three-level game had saved.
+      seed([
+        makeAttempt(1, "win", 13, 0, 1),
+        makeAttempt(2, "win", 9, 0, 2),
+        makeAttempt(3, "win", 5, 0, 3)
+      ], [1, 2, 3], "Veteran");
+      assertEqual(OWG.statistics.nextLevel(), 4, "old save continues at Level 4");
+      assertEqual(OWG.statistics.unlockedLevels().join(","), "1,2,3,4", "Level 4 unlocked");
+      assertEqual(OWG.statistics.levelStatus(5), "locked", "Level 5 still locked");
+      assertEqual(OWG.statistics.levelStatus(6), "locked", "Level 6 still locked");
+      assertEqual(OWG.statistics.levelsCompleted(), 3, "old progress kept");
+      assertEqual(OWG.storage.getAttempts().length, 3, "old attempts kept");
     });
 
     /* ======================================================================
@@ -605,6 +687,28 @@
       } finally { restoreTiming(); }
     });
 
+    test("F9 — Level 6 runs on the 30-second clock and ends after 5 correct", async function () {
+      resetStorage();
+      shortenTiming();
+      try {
+        var seen = startObserved(6); // needs 5 correct within 30 seconds
+        var snap = OWG.game.snapshot();
+        assertEqual(snap.level, 6, "level");
+        assertEqual(snap.words.length, 9, "nine words on screen for Level 6");
+        assertEqual(snap.remaining, 30, "Level 6 starts at 30 seconds");
+        for (var i = 0; i < 5; i++) {
+          var result = OWG.game.submitAnswer(correctIndex());
+          assert(result && result.isCorrect, "answer " + (i + 1) + " should be correct");
+          await sleep(10);
+        }
+        await sleep(20);
+        assertEqual(seen.ends.length, 1, "one end event");
+        assertEqual(seen.ends[0].outcome, "win", "outcome");
+        assertEqual(seen.ends[0].reason, "target", "reason");
+        assert(OWG.storage.getCompletedLevels().indexOf(6) !== -1, "Level 6 marked completed");
+      } finally { restoreTiming(); }
+    });
+
     /* ======================================================================
        G. SCREENS & NAVIGATION (real DOM)
        ====================================================================== */
@@ -734,17 +838,28 @@
       assertEqual(currentScreen(), "statistics", "statistics screen");
       assertEqual(document.getElementById("total-correct").textContent, "19", "lifetime correct 13 + 6");
       assertEqual(document.getElementById("total-wrong").textContent, "4", "lifetime wrong 1 + 3");
-      assertEqual(document.getElementById("levels-completed-count").textContent, "1 / 3", "levels completed");
+      assertEqual(document.getElementById("levels-completed-count").textContent, "1 / 6", "levels completed");
       assert(document.querySelector('[data-action="stats-prev"]').disabled, "left arrow disabled on Level 1");
 
       document.querySelector('[data-action="stats-next"]').click();
       assert(document.getElementById("app").textContent.indexOf("Level 2") !== -1, "arrow moved to Level 2");
       assert(document.getElementById("app").textContent.indexOf("No finished attempt yet") !== -1,
         "empty state for Level 2");
-      var next = document.querySelector('[data-action="stats-next"]');
-      next.click();
+
+      // On Level 3 the right arrow must still work — records go up to Level 6.
+      document.querySelector('[data-action="stats-next"]').click();
+      assert(document.getElementById("app").textContent.indexOf("Level 3") !== -1, "arrow moved to Level 3");
+      assert(!document.querySelector('[data-action="stats-next"]').disabled,
+        "right arrow still enabled on Level 3");
+
+      // Walk on to the last record: only there does the right arrow disable.
+      for (var i = 0; i < 3; i++) document.querySelector('[data-action="stats-next"]').click();
+      assert(document.getElementById("app").textContent.indexOf("Level 6") !== -1,
+        "arrow reached the last record (Level 6)");
       assert(document.querySelector('[data-action="stats-next"]').disabled,
-        "right arrow disabled on Level 3");
+        "right arrow disabled on Level 6");
+      assert(!document.querySelector('[data-action="stats-prev"]').disabled,
+        "left arrow enabled on Level 6");
     });
 
     test("G9 — changing the username on Statistics keeps every statistic", function () {
@@ -770,10 +885,12 @@
       OWG.navigation.goChooseLevel();
       assertEqual(currentScreen(), "chooseLevel", "choose level screen");
       var cards = document.querySelectorAll(".level-card");
-      assertEqual(cards.length, 3, "three level cards");
-      assertEqual(cards[1].disabled, true, "Level 2 locked");
-      assertEqual(cards[2].disabled, true, "Level 3 locked");
+      assertEqual(cards.length, 6, "six level cards");
+      for (var i = 1; i < cards.length; i++) {
+        assertEqual(cards[i].disabled, true, "Level " + (i + 1) + " locked for a fresh player");
+      }
       assertEqual(OWG.navigation.startLevel(2), false, "locked level refuses to start");
+      assertEqual(OWG.navigation.startLevel(6), false, "locked final level refuses to start");
       assertEqual(currentScreen(), "chooseLevel", "screen unchanged");
       assertEqual(cards[0].disabled, false, "Level 1 available");
     });
@@ -821,8 +938,11 @@
       seed([
         makeAttempt(1, "win", 13, 0, 1),
         makeAttempt(2, "win", 9, 0, 2),
-        makeAttempt(3, "win", 5, 0, 3)
-      ], [1, 2, 3], "Champ");
+        makeAttempt(3, "win", 5, 0, 3),
+        makeAttempt(4, "win", 7, 0, 4),
+        makeAttempt(5, "win", 9, 0, 5),
+        makeAttempt(6, "win", 5, 0, 6)
+      ], [1, 2, 3, 4, 5, 6], "Champ");
       OWG.navigation.startApp();
       OWG.navigation.go("allComplete", {});
       assert(document.getElementById("app").textContent.indexOf("Do you want to continue?") !== -1,
@@ -849,6 +969,44 @@
       document.querySelector('[data-action="home2-back"]').click();
       assertEqual(currentScreen(), "home", "back to the main Home Page");
       assertEqual(OWG.storage.getAttempts().length, 2, "statistics preserved");
+    });
+
+    test("G15 — Continue walks on to Level 4; All Complete only after Level 6", function () {
+      resetStorage();
+      seed([makeAttempt(3, "win", 5, 0, 3)], [1, 2, 3], "Champ");
+      OWG.navigation.startApp();
+
+      // Finishing Level 3 continues into Level 4 — not the completion screen.
+      OWG.navigation.go("levelComplete", { level: 3, result: makeAttempt(3, "win", 5, 0, 3) });
+      document.querySelector('[data-action="continue"]').click();
+      assertEqual(currentScreen(), "gameplay", "continue after Level 3 starts Level 4");
+      assertEqual(OWG.game.snapshot().level, 4, "Level 4");
+      assertEqual(OWG.game.snapshot().words.length, 9, "nine words per round on Level 4");
+      assertEqual(OWG.game.snapshot().remaining, 60, "Level 4 starts with 60 seconds");
+      OWG.game.stop();
+
+      // Level 4 continues into Level 5...
+      OWG.storage.markLevelCompleted(4);
+      OWG.navigation.go("levelComplete", { level: 4, result: makeAttempt(4, "win", 7, 0, 4) });
+      document.querySelector('[data-action="continue"]').click();
+      assertEqual(currentScreen(), "gameplay", "continue after Level 4 starts Level 5");
+      assertEqual(OWG.game.snapshot().level, 5, "Level 5");
+      OWG.game.stop();
+
+      // ...and Level 5 into Level 6.
+      OWG.storage.markLevelCompleted(5);
+      OWG.navigation.go("levelComplete", { level: 5, result: makeAttempt(5, "win", 9, 0, 5) });
+      document.querySelector('[data-action="continue"]').click();
+      assertEqual(currentScreen(), "gameplay", "continue after Level 5 starts Level 6");
+      assertEqual(OWG.game.snapshot().level, 6, "Level 6");
+      assertEqual(OWG.game.snapshot().remaining, 30, "Level 6 starts with 30 seconds");
+      OWG.game.stop();
+
+      // Only finishing the FINAL level opens All Levels Completed.
+      OWG.storage.markLevelCompleted(6);
+      OWG.navigation.go("levelComplete", { level: 6, result: makeAttempt(6, "win", 5, 0, 6) });
+      document.querySelector('[data-action="continue"]').click();
+      assertEqual(currentScreen(), "allComplete", "Level 6 finish opens All Levels Completed");
     });
 
     /* ======================================================================
