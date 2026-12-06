@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Odd Word Game — ODD ONE OUT</title>
-  <meta name="description" content="Odd Word Game (ODD ONE OUT) — find the word that doesn't belong. Three levels, 180 categories, pure HTML, CSS and JavaScript.">
+  <meta name="description" content="Odd Word Game (ODD ONE OUT) — find the word that doesn't belong. Six levels, 180 categories, pure HTML, CSS and JavaScript.">
   <meta name="color-scheme" content="dark">
   <!-- Favicon: the circuit-brain logo. RELATIVE path so it also works when the
        site is published under a GitHub Pages repository URL. -->
@@ -19,7 +19,7 @@
 
   <!-- Stylesheet uses a RELATIVE path so the site also works on GitHub Pages
        (where it lives at https://user.github.io/repository-name/ instead of the domain root). -->
-  <link rel="stylesheet" href="./css/style.css">
+  <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <!-- Decorative corner chevrons from the Canva design. Purely visual. -->
@@ -64,12 +64,14 @@
     </div>
   </noscript>
 
-  <!-- Script order matters: the word bank loads first, then storage and
-       statistics, then game logic, then navigation, then the app renderer. -->
+  <!-- Script order matters: the word bank loads first, then storage, then
+       game logic (it holds the central level configuration), then
+       statistics (which reads that configuration), then navigation, then
+       the app renderer. -->
   <script src="js/wordbank.js"></script>
   <script src="js/storage.js"></script>
-  <script src="js/statistics.js"></script>
   <script src="js/game.js"></script>
+  <script src="js/statistics.js"></script>
   <script src="js/navigation.js"></script>
   <script src="js/app.js"></script>
 </body>
