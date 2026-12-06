@@ -10,7 +10,7 @@
      attempts: [
        {
          id:         4,                     // same value as seq when it was recorded
-         level:      1,                     // 1, 2 or 3
+         level:      1,                     // any level defined in game.js
          outcome:    "win" | "loss",
          reason:     "target" | "time" | "wrong3",
          correct:    13,
@@ -44,7 +44,11 @@
   }
 
   function isValidLevel(value) {
-    return value === 1 || value === 2 || value === 3;
+    if (typeof value !== "number" || value % 1 !== 0) return false;
+    // The list of levels lives in the central config (game.js), so storage
+    // never hard-codes how many levels the game has. game.js is always
+    // loaded before anything calls this.
+    return Boolean(window.OWG && OWG.game && OWG.game.LEVELS && OWG.game.LEVELS[value]);
   }
 
   function isValidAttempt(raw) {
@@ -239,7 +243,7 @@
       return null;
     },
 
-    /** Levels the player has won at least once (always sorted 1..3). */
+    /** Levels the player has won at least once (always sorted ascending). */
     getCompletedLevels: function () {
       return load().completedLevels;
     },
