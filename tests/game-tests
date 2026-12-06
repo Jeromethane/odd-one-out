@@ -1,9 +1,15 @@
 # Odd Word Game — Test Report
 
-Date of this run: **18 October 2026**
+**Latest run: 6 December 2026 — Levels 4–6 update** (sections 1 and 5).
+**Baseline run: 18 October 2026** — the original three-level game (sections
+2–4, kept as the original evidence).
+
 Environment: Windows, Chromium-based browser, served locally at
 `http://127.0.0.1:8000/odd-word-game/` (a local server so the app is exercised
-under a repository **sub-path**, exactly like GitHub Pages).
+under a repository **sub-path**, exactly like GitHub Pages). The 6 December run
+used `http://127.0.0.1:8001/odd-word-game/` — the same project served by an
+extra local server that sends `Cache-Control: no-store`, so the browser could
+not reuse stale cached JavaScript.
 
 Everything in this report was actually executed. Nothing here is predicted or
 assumed.
@@ -12,28 +18,46 @@ assumed.
 
 ## 1. Automated test suite
 
-- **How it was run:** opened `http://127.0.0.1:8000/odd-word-game/tests/test-runner.html`
+- **How it was run:** opened `http://127.0.0.1:8001/odd-word-game/tests/test-runner.html`
   in the browser, waited for the runner to finish, then read
   `window.__TEST_RESULTS__` from the page.
-- **Result:**
+- **Result (6 December 2026, after the Levels 4–6 update):**
 
 | Metric | Value |
 |--------|-------|
-| Total tests | 47 |
-| Passed | **47** |
+| Total tests | 54 |
+| Passed | **54** |
 | Failed | **0** |
-| Page title | `TESTS PASSED (47/47)` |
+| Page title | `TESTS PASSED (54/54)` |
 | Failures list | empty |
 
-The suite was re-run again after the final CSS change (word hyphenation) and
-still reported **47/47 PASS**.
+The suite grew from the original 47 tests to **54** when Levels 4–6 were
+added: four new tests — **D8** (attempts for Levels 4–6 accepted, Level 7
+rejected), **E5** (a pre-Levels-4 save continues at Level 4 without losing
+data), **F9** (Level 6: 9 words, 30-second clock, ends after 5 correct) and
+**G15** (Continue walks 3 → 4 → 5 → 6 and All-Complete opens only after
+Level 6) — plus three new per-level round-generation tests (**C41, C51, C61**:
+400 valid rounds each for Levels 4, 5 and 6).
+
+One real failure was found and fixed during this run: the Statistics "next
+record" arrow was still clamped at Level 3 in `app.js`
+(`if (statsIndex < 2)`), so the arrows could not reach the Level 4–6 records.
+It now clamps at the last level; the re-run passed **54/54**. (An earlier
+attempt also failed because the browser was serving cached JavaScript — that
+was an environment issue, fixed by serving with `no-store`, not a code change.)
+
+On the baseline run (18 October 2026, three levels) the same suite reported
+**47/47 PASS** and was re-run after the final CSS change with the same result.
 
 The suite covers (grouped): word-bank integrity (180 categories, ids 1–180,
 no duplicate words), round generation (4+1 / 6+1 / 8+1 words, odd word from a
-different category, unbiased shuffle, ambiguity exclusions), level config
-(13/9/5 correct, 180/120/60 seconds, 3rd wrong = loss), timer behaviour,
-storage persistence, statistics maths, navigation between all screens, the
-start-form validation states, and the DOM contract each screen must satisfy
+different category, unbiased shuffle, ambiguity exclusions — now for **all six
+levels**), level config (all six levels exactly as specified: 13/9/5/7/9/5
+correct answers, 180/120/60/60/60/30 seconds, maxWrong 2 everywhere so the
+3rd wrong answer loses), timer behaviour, storage persistence (including
+attempts for Levels 4–6 and rejection of unknown levels), statistics maths,
+the full unlock chain 1 → 6 and legacy saves, navigation between all screens,
+the start-form validation states, and the DOM contract each screen must satisfy
 (`#username-form`, `#word-grid`, `.word-tile[data-word-index]`, `#timer-text`,
 `#correct-count`, `#wrong-count`, `#feedback`, `#total-correct`,
 `#total-wrong`, `#levels-completed-count`, `#change-username-form`, and the
@@ -42,6 +66,9 @@ action names `play`, `statistics`, `go-home`, `stats-prev`, `stats-next`,
 `all-no`, `choose-level`, `choose-home`, `home2-play`, `home2-back`).
 
 ## 2. Manual browser walkthrough (scripted in-page, real app)
+
+*Original three-level run, 18 October 2026 — the six-level re-verification is
+in section 5.*
 
 Each flow below was performed by driving the real rendered app (clicking the
 real buttons/tiles) and reading the real DOM + `localStorage` afterwards.
@@ -153,3 +180,60 @@ a **360 × 640 iframe** (a typical phone viewport) and driven the same way:
 - The tests exercise the game logic directly for the timer (fake clock); the
   full 180-second real-time countdown was not waited out end-to-end in the
   browser (the 60-second Level 3 countdown was observed live).
+
+## 5. Levels 4–6 update run (6 December 2026)
+
+### 5.1 Automated
+
+See section 1: **54/54 PASS**, `TESTS PASSED (54/54)`, zero failures, after
+fixing the one failure the run exposed (Statistics arrow clamp at Level 3).
+
+### 5.2 Manual verification of the new levels (scripted in-page, real app)
+
+Driven by clicking the real buttons/tiles and reading the real DOM +
+`localStorage` afterwards:
+
+- **Existing-save migration:** seeded a player with the original three-level
+  save (`completedLevels [1,2,3]`, 3 attempts) → Home shows **NEXT UP LEVEL 4**
+  (not "All levels completed"), and **PLAY** starts Level 4 with **9 tiles**,
+  timer **01:00** and grid class `word-grid--level4` (two columns + the single
+  centred last tile).
+- **Level 4 → 5:** answered 7 correctly → **Level Completed**
+  (`LEVEL 4 COMPLETED`, next button `Level 5 »»`), storage showed exactly one
+  new attempt. **Continue** started Level 5 (9 tiles, 01:00); stopping it
+  recorded nothing (interrupted attempts are still never recorded).
+- **Choose Level** now lists **6 cards** with correct metadata and states —
+  Levels 1–5 `COMPLETED`, Level 6 `9 words | 30 seconds` `READY` (screenshot
+  checked). Test G10 additionally proves a fresh player sees Levels 2–6
+  `LOCKED` and that `startLevel(2)`/`startLevel(6)` refuse to start them.
+- **Statistics** shows `Levels Completed 4 / 6` for that save, and the arrows
+  walk Level 1 → … → **Level 6 Record**, with the right arrow disabling only
+  on the last record (test G8).
+- **Level 6 gameplay:** 9 tiles, timer **00:30**, grid class
+  `word-grid--level6` (screenshot checked); test F9 wins it with 5 correct and
+  confirms `completedLevels` gains 6. Test G15 proves Continue opens Level 4
+  after Level 3, Level 5 after Level 4, Level 6 after Level 5 — and
+  **All Levels Completed only after Level 6**.
+- **Category groups:** Levels 4/5/6 cycle back through Easy / Intermediate /
+  Advanced (dry-run before implementation: each group generates 300 valid
+  9-word rounds with 8 main words without a single error — 39/40, 46/50 and
+  89/90 categories are large enough respectively; tests C41/C51/C61 then
+  verified 400 valid rounds each inside the suite).
+- **Console** on the game page after the walkthrough: **0 errors**. (The
+  test-runner page logs relative-image 404s under `/tests/` — pre-existing,
+  because the app's SVG paths are relative to the page; the game page itself
+  loads every asset.)
+
+### 5.3 Responsive check for the new screens (360 px)
+
+Repeated the phone-width check from section 4 in a **360 × 640 iframe**:
+
+- Choose Level with **6 cards**: no horizontal overflow
+  (`scrollWidth === clientWidth`), all cards visible by scrolling vertically.
+- Level 6 gameplay: **9 tiles in 2 columns**, no horizontal overflow.
+
+### 5.4 Not covered in this run
+
+- Levels 4–6 were not played through in real time end-to-end (the 60 s and
+  30 s countdowns were not waited out); timer behaviour for them is covered by
+  the fake-clock tests (F5, F6, F9).
