@@ -1,4 +1,3 @@
-/* ==========================================================================
    ODD WORD GAME — app.js
    Renders every screen of the Canva design (ODD ONE OUT) into #app and wires
    user input to the OWG modules. This file is the only place that touches
@@ -24,7 +23,8 @@
 
   var app = document.getElementById("app");
 
-  /* Which level's record the Statistics arrows are showing (0..2 = L1..L3). */
+  /* Which level's record the Statistics arrows are showing
+     (0..5 = Level 1..Level 6, derived from OWG.statistics.ALL_LEVELS). */
   var statsIndex = 0;
 
   /* ---------------------------------------------------------------- utils */
@@ -181,7 +181,7 @@
       '<div class="card">' +
       kvRow("Username", ICON.user, '<span class="chip">' + esc(OWG.storage.getUsername()) + "</span>") +
       kvRow("Levels Completed", ICON.check, '<span id="levels-completed-count">' +
-        completed + " / 3</span>") +
+        completed + " / " + OWG.statistics.ALL_LEVELS.length + "</span>") +
       kvRow("Correct Answers", ICON.check, '<span id="total-correct">' + totals.correct + "</span>") +
       kvRow("Wrong Answers", ICON.cross, '<span id="total-wrong">' + totals.wrong + "</span>") +
       '<p class="record-title">Level ' + level + ' Record <span aria-hidden="true">&raquo;</span></p>' +
@@ -191,7 +191,7 @@
       '<button type="button" class="arrow-btn" data-action="stats-prev" aria-label="Previous level record"' +
       (statsIndex === 0 ? " disabled" : "") + ">" + ICON.chevronLeft + "</button>" +
       '<button type="button" class="arrow-btn" data-action="stats-next" aria-label="Next level record"' +
-      (statsIndex === 2 ? " disabled" : "") + ">" + ICON.chevronRight + "</button>" +
+      (statsIndex === OWG.statistics.ALL_LEVELS.length - 1 ? " disabled" : "") + ">" + ICON.chevronRight + "</button>" +
       "</div>" +
       '<div class="button-row">' +
       '<button type="button" class="btn btn--ghost btn--small" data-action="change-username">' +
@@ -360,7 +360,7 @@
   function renderLevelComplete(data) {
     var result = resultFrom(data);
     var level = result.level;
-    var nextLabel = level < 3 ? "Level " + (level + 1) : "Finish";
+    var nextLabel = level < OWG.game.LAST_LEVEL ? "Level " + (level + 1) : "Finish";
 
     app.innerHTML =
       '<div class="screen screen--center" data-screen="levelComplete">' +
@@ -383,7 +383,7 @@
     var result = resultFrom(data);
     var level = result.level;
     var config = OWG.game.LEVELS[level];
-    var goal = level < 3 ? "to proceed to level " + (level + 1) : "to complete the game";
+    var goal = level < OWG.game.LAST_LEVEL ? "to proceed to level " + (level + 1) : "to complete the game";
 
     app.innerHTML =
       '<div class="screen screen--center" data-screen="timeOver">' +
@@ -440,7 +440,7 @@
 
   function renderChooseLevel() {
     var cards = "";
-    for (var level = 1; level <= 3; level++) {
+    for (var level = 1; level <= OWG.game.LAST_LEVEL; level++) {
       var config = OWG.game.LEVELS[level];
       var status = OWG.statistics.levelStatus(level);
       var badge =
@@ -562,7 +562,7 @@
         break;
 
       case "stats-next":
-        if (statsIndex < 2) statsIndex++;
+        if (statsIndex < OWG.statistics.ALL_LEVELS.length - 1) statsIndex++;
         render("statistics", { keepIndex: true });
         break;
 
