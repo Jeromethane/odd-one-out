@@ -1,3 +1,4 @@
+/* ==========================================================================
    ODD WORD GAME — app.js
    Renders every screen of the Canva design (ODD ONE OUT) into #app and wires
    user input to the OWG modules. This file is the only place that touches
