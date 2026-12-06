@@ -1,7 +1,6 @@
-/* ==========================================================================
    ODD WORD GAME — game.js
    The heart of the game:
-     • one central configuration object for all three levels
+     • one central configuration object for all six levels
      • round generation (4+1 / 6+1 / 8+1 words) with ambiguity protection
      • unbiased Fisher–Yates shuffling
      • a timestamp-based countdown timer that keeps running during feedback
@@ -21,8 +20,23 @@
   var LEVELS = {
     1: { level: 1, group: "easy",         wordsPerRound: 5, mainCount: 4, seconds: 180, required: 13, maxWrong: 2 },
     2: { level: 2, group: "intermediate", wordsPerRound: 7, mainCount: 6, seconds: 120, required: 9,  maxWrong: 2 },
-    3: { level: 3, group: "advanced",     wordsPerRound: 9, mainCount: 8, seconds: 60,  required: 5,  maxWrong: 2 }
+    3: { level: 3, group: "advanced",     wordsPerRound: 9, mainCount: 8, seconds: 60,  required: 5,  maxWrong: 2 },
+
+    /* Levels 4-6 use the same nine-word rounds as Level 3 (8 main words +
+       1 odd word) and cycle back through the difficulty groups, so every
+       group is used by exactly two levels. They get progressively tighter:
+       Level 4 needs 7 correct in 60 s, Level 5 needs 9 correct in 60 s and
+       the final Level 6 needs 5 correct in only 30 s. maxWrong stays at 2
+       everywhere, so a third wrong answer always loses the level at once. */
+    4: { level: 4, group: "easy",         wordsPerRound: 9, mainCount: 8, seconds: 60, required: 7, maxWrong: 2 },
+    5: { level: 5, group: "intermediate", wordsPerRound: 9, mainCount: 8, seconds: 60, required: 9, maxWrong: 2 },
+    6: { level: 6, group: "advanced",     wordsPerRound: 9, mainCount: 8, seconds: 30, required: 5, maxWrong: 2 }
   };
+
+  /* Ordered level numbers and the final level. Both are derived from LEVELS
+     so no other module ever has to hard-code how many levels exist. */
+  var LEVEL_ORDER = Object.keys(LEVELS).map(Number).sort(function (a, b) { return a - b; });
+  var LAST_LEVEL = LEVEL_ORDER[LEVEL_ORDER.length - 1];
 
   /* Timing values (milliseconds). Exposed so the test suite can shorten them. */
   var TIMING = {
@@ -202,15 +216,18 @@
     return list[Math.floor(Math.random() * list.length)];
   }
 
-  /** Cache of valid (main, odd) category pairs for each level. */
+  /* Cache of valid (main, odd) category pairs, keyed by the settings that
+     produce them: difficulty group + how many main words a round needs.
+     Levels that share those settings (Level 3 and Level 6 are both
+     advanced/8-words) therefore build their pair list only once. */
   var pairCache = {};
 
   /**
    * Build every safe (main, odd) category pair for one level.
    *
    * Main category: must live in this level's difficulty group AND contain at
-   *   least mainCount distinct words (Level 3 needs eight words, so a category
-   *   with only five can never be the MAIN category).
+   *   least mainCount distinct words (Levels 3-6 need eight words, so a
+   *   category with only five can never be the MAIN category).
    * Odd category: any category of the same difficulty group with at least one
    *   word. Small categories are still allowed here — they only have to supply
    *   the single odd word.
@@ -251,9 +268,15 @@
     return pairs;
   }
 
+  function pairCacheKey(level) {
+    var config = LEVELS[level];
+    return config.group + ":" + config.mainCount;
+  }
+
   function validPairsFor(level) {
-    if (!pairCache[level]) pairCache[level] = buildValidPairs(level);
-    return pairCache[level];
+    var key = pairCacheKey(level);
+    if (!pairCache[key]) pairCache[key] = buildValidPairs(level);
+    return pairCache[key];
   }
 
   /** Rebuild the pair caches (used by the test suite). */
@@ -264,7 +287,7 @@
   /**
    * Create one round for a level.
    * Level 1: 4 words from one category + 1 word from another = 5 words.
-   * Level 2: 6 + 1 = 7.  Level 3: 8 + 1 = 9.
+   * Level 2: 6 + 1 = 7.  Levels 3-6: 8 + 1 = 9.
    * Returns { words, oddIndex, mainCategory, oddCategory }.
    * oddIndex is only used internally to validate the player's tap — it is
    * never shown in the interface.
@@ -396,6 +419,8 @@
 
   var game = {
     LEVELS: LEVELS,
+    LEVEL_ORDER: LEVEL_ORDER,
+    LAST_LEVEL: LAST_LEVEL,
     TIMING: TIMING,
     EXCLUDED_PAIRS: EXCLUDED_PAIRS,
     generateRound: generateRound,
