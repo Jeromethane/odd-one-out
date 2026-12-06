@@ -8,7 +8,7 @@
      start            2. Start Page after username entry (same screen, filled)
      home             3. Main Home Page
      statistics       4. Statistics Page
-     gameplay         5. Level 1 page  (also 11. Level 2 and 12. Level 3)
+     gameplay         5. Level 1 page  (Levels 2-6 reuse the same screen)
      (feedback is drawn in place on the gameplay screen — screens 6 and 7)
      levelComplete    8. Level Completed
      timeOver         9. Level Lost (Time Over)
@@ -91,7 +91,8 @@
 
     /** Continue button on the Level Completed screen. */
     continueFromComplete: function (level) {
-      if (level === 3) {
+      if (level === OWG.game.LAST_LEVEL) {
+        // The final level is done — only now is the game complete.
         this.go("allComplete");
       } else {
         this.startLevel(level + 1);
