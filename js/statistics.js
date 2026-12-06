@@ -8,12 +8,15 @@
 
   window.OWG = window.OWG || {};
 
-  var ALL_LEVELS = [1, 2, 3];
+  /* Every playable level, in order — derived from the central config in
+     game.js, so adding a level there automatically reaches Home,
+     Statistics and Choose Level. (game.js loads before this file.) */
+  var ALL_LEVELS = OWG.game.LEVEL_ORDER.slice();
 
   var statistics = {
     ALL_LEVELS: ALL_LEVELS,
 
-    /** How many of the three levels the player has completed (0..3). */
+    /** How many levels the player has completed (0..totalLevels). */
     levelsCompleted: function () {
       return OWG.storage.getCompletedLevels().length;
     },
@@ -24,7 +27,7 @@
 
     /**
      * The lowest-numbered level that is not yet completed.
-     * Returns null when all three levels are done.
+     * Returns null when every level is done.
      */
     nextLevel: function () {
       var completed = OWG.storage.getCompletedLevels();
@@ -36,13 +39,16 @@
 
     /**
      * Which levels may be played right now.
-     * Level 1 is always open; Level 2 opens after Level 1; Level 3 after Level 2.
+     * Level 1 is always open; each further level opens when the level
+     * before it has been completed (Level 4 follows Level 3, and so on).
      */
     unlockedLevels: function () {
       var completed = OWG.storage.getCompletedLevels();
-      var unlocked = [1];
-      if (completed.indexOf(1) !== -1) unlocked.push(2);
-      if (completed.indexOf(2) !== -1) unlocked.push(3);
+      var unlocked = [];
+      for (var i = 0; i < ALL_LEVELS.length; i++) {
+        var level = ALL_LEVELS[i];
+        if (level === 1 || completed.indexOf(level - 1) !== -1) unlocked.push(level);
+      }
       return unlocked;
     },
 
