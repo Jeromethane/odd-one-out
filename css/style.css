@@ -829,10 +829,16 @@ label { display: block; font-weight: 600; margin-bottom: 0.4em; text-align: left
 
 /* Levels 2 and 3: two columns, with a single last tile centred beneath. */
 .word-grid--level2,
-.word-grid--level3 { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 640px; margin-inline: auto; }
+.word-grid--level3,
+.word-grid--level4,
+.word-grid--level5,
+.word-grid--level6 { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 640px; margin-inline: auto; }
 
 .word-grid--level2 .word-tile:last-child:nth-child(odd),
-.word-grid--level3 .word-tile:last-child:nth-child(odd) {
+.word-grid--level3 .word-tile:last-child:nth-child(odd),
+.word-grid--level4 .word-tile:last-child:nth-child(odd),
+.word-grid--level5 .word-tile:last-child:nth-child(odd),
+.word-grid--level6 .word-tile:last-child:nth-child(odd) {
   grid-column: 1 / -1;
   width: calc(50% - 0.5rem);
   justify-self: center;
@@ -960,9 +966,15 @@ label { display: block; font-weight: 600; margin-bottom: 0.4em; text-align: left
 
 @media (max-width: 350px) {
   .word-grid--level2,
-  .word-grid--level3 { grid-template-columns: minmax(0, 1fr); }
+  .word-grid--level3,
+  .word-grid--level4,
+  .word-grid--level5,
+  .word-grid--level6 { grid-template-columns: minmax(0, 1fr); }
   .word-grid--level2 .word-tile:last-child:nth-child(odd),
-  .word-grid--level3 .word-tile:last-child:nth-child(odd) { width: 100%; }
+  .word-grid--level3 .word-tile:last-child:nth-child(odd),
+  .word-grid--level4 .word-tile:last-child:nth-child(odd),
+  .word-grid--level5 .word-tile:last-child:nth-child(odd),
+  .word-grid--level6 .word-tile:last-child:nth-child(odd) { width: 100%; }
 }
 
 /* Short (landscape phone) viewports: keep everything reachable. */
