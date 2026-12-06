@@ -2,9 +2,9 @@
    ODD WORD GAME — wordbank.js
    The complete supplied dataset: 180 numbered categories.
 
-     • Categories 1–40   -> group "easy"         (Level 1)
-     • Categories 41–90  -> group "intermediate" (Level 2)
-     • Categories 91–180 -> group "advanced"     (Level 3)
+     • Categories 1–40   -> group "easy"         (Levels 1 and 4)
+     • Categories 41–90  -> group "intermediate" (Levels 2 and 5)
+     • Categories 91–180 -> group "advanced"     (Levels 3 and 6)
 
    Every category name and every word is preserved exactly as supplied.
    The only technical adjustments are JavaScript string escaping (quotes)
