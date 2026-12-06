@@ -2,7 +2,7 @@
 
 A polished, fully playable browser game: every round shows a group of words that
 all belong to one category — and exactly **one word that does not belong**.
-Find the odd word, beat the clock, and complete all three levels.
+Find the odd word, beat the clock, and complete all six levels.
 
 Built as a plain static website (HTML + CSS + vanilla JavaScript). No build
 step, no server, no frameworks — it runs by double-clicking `index.html` and
@@ -18,12 +18,21 @@ loss screens.
 
 ## 🎮 Features
 
-- **Three levels** with exact rules:
+- **Six levels** with exact rules:
   | Level | Words per round | Time | Correct answers needed | Wrong answers allowed |
   |-------|-----------------|------|------------------------|-----------------------|
   | 1     | 5               | 3 min (180 s) | 13 | 2 (a 3rd wrong answer loses) |
   | 2     | 7               | 2 min (120 s) | 9  | 2 |
   | 3     | 9               | 1 min (60 s)  | 5  | 2 |
+  | 4     | 9               | 1 min (60 s)  | 7  | 2 |
+  | 5     | 9               | 1 min (60 s)  | 9  | 2 |
+  | 6     | 9               | 30 s          | 5  | 2 |
+
+  Levels 4–6 use the same nine-word rounds as Level 3 (8 words from one
+  category + 1 odd word) and cycle back through the three category groups
+  (Level 4 = Easy, Level 5 = Intermediate, Level 6 = Advanced). The game
+  reports **all levels complete only after Level 6**; existing three-level
+  saves continue at Level 4 with their progress intact.
 - **Complete word bank**: all **180 supplied categories** (Easy 1–40,
   Intermediate 41–90, Advanced 91–180), preserved exactly as supplied.
 - **Fair round generation**: each round = 4/6/8 words from one category + 1
@@ -102,7 +111,7 @@ python -m http.server 8000
 Then open <http://localhost:8000> in your browser.
 
 **How to run the tests:** open `tests/test-runner.html` in your browser
-(double-click it). It runs 47 automated checks and shows PASS/FAIL for each.
+(double-click it). It runs 54 automated checks and shows PASS/FAIL for each.
 
 ## 🚀 How to publish on GitHub Pages (step by step)
 
@@ -202,8 +211,10 @@ Everything is saved under the single key **`oddwordgame.data.v1`** as JSON:
   the score counters (`✓ 0 ✗ 0`) in the gameplay header, the username chip on
   Home, and a **BACK TO HOME** button on Home 2 (the design shows only
   PLAY/STATISTICS there).
-- Test results from the last run (47/47 automated + full manual walkthrough,
-  18 October 2026) are documented in `tests/game-tests.md`.
+- Test results from the last run (**54/54 automated** + manual walkthroughs
+  of all six levels, 6 December 2026) are documented in
+  `tests/game-tests.md`, which also keeps the original three-level run
+  (47/47, 18 October 2026) as history.
 - This machine has no Git installed, so the repository was **not** created or
   pushed — follow steps 3–5 above after installing Git.
 
