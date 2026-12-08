@@ -1,7 +1,8 @@
 # Odd Word Game — Test Report
 
-**Latest run: 8 December 2026 — Infinity Mode + admin/privacy update**
-(sections 1 and 6).
+**Latest run: 8 December 2026 — Supabase opt-in + admin statistics update**
+(sections 1 and 7).
+**Infinity Mode run: 8 December 2026** (section 6).
 **Levels 4–6 run: 6 December 2026** (section 5).
 **Baseline run: 18 October 2026** — the original three-level game (sections
 2–4, kept as the original evidence).
@@ -23,19 +24,40 @@ assumed.
 - **How it was run:** opened `http://127.0.0.1:8001/odd-word-game/tests/test-runner.html`
   in the browser, waited for the runner to finish, then read
   `window.__TEST_RESULTS__` from the page.
-- **Result (8 December 2026, after the Infinity Mode + admin/privacy update):**
+- **Result (8 December 2026, after the Supabase opt-in + admin update):**
 
 | Metric | Value |
 |--------|-------|
-| Total tests | 62 |
-| Passed | **62** |
+| Total tests | 77 |
+| Passed | **77** |
 | Failed | **0** |
-| Page title | `TESTS PASSED (62/62)` |
+| Page title | `TESTS PASSED (77/77)` |
 | Failures list | empty |
 
-The suite was run **twice in a row with the same result (62/62)**.
+The suite was run **twice in a row with the same result (77/77)**.
 
-The suite grew 54 → **62** with the Infinity Mode update — eight new tests:
+The suite grew 62 → **77** with the Supabase update — fifteen new tests
+(section H):
+
+| Test | What it proves |
+|------|----------------|
+| **H1** | The shipped `js/supabase-config.js` contains only **empty placeholders** — no URL, no key |
+| **H2** | No privileged key or credential exists in any front-end file (scans for JWT literals, `sb_secret_`, `sbp_` across config/core/sync/admin JS and both HTML pages) |
+| **H3** | The Start page opt-in card (`#sync-optin`) explains what is shared (username + statistics + Infinity), that Supabase is the destination, that **only the creator** can view them (password-protected), and how to stop sharing / delete — with consent off by default |
+| **H4** | Before the player agrees: `push()`, `decline()` and `stopSharing()` make **zero network requests** |
+| **H5** | With Supabase unconfigured, `agree()` refuses, sends nothing and records no consent |
+| **H6** | Agreeing = anonymous sign-in first (`/auth/v1/signup` with an empty body — no email, no password), then one upsert whose payload carries `user_id`, username, completed levels, every attempt **and** the Infinity result, with session JWT + anon key headers |
+| **H7** | An expired sharing session is refreshed (`grant_type=refresh_token`) **before** the upload, and the upload uses the fresh token |
+| **H8** | *Stop sharing* sends `DELETE …?user_id=eq.<own uid>`, signs out, clears consent + session, and **leaves local game data untouched** |
+| **H9** | The admin summariser turns a raw row into correct totals, sorted completed levels, latest-per-level results and the Infinity breakdown (incl. "5 min 47 s stayed") |
+| **H10** | The admin page makes **zero requests** before sign-in: setup/login/panel state machine + login visible, panel hidden |
+| **H11** | Admin sign-in end-to-end (mocked): password grant (no bearer), then admin check and players read **with** the admin bearer; table renders username, `3 / 6`, totals, Infinity cell; Details opens with per-level results |
+| **H12** | A refused sign-in shows "Email or password is incorrect.", keeps the panel hidden and makes **exactly one** request |
+| **H13** | An expired admin session returns to the login form with a "Session expired" message, drops the session and **never reads the players table** |
+| **H14** | The Statistics share toggle exists, shows the off-state "never uploaded" line, and flips to "Stop sharing …" / "Sharing is ON" without a false "never uploaded" claim while sharing |
+| **H15** | A signed-in user who is **not** in `admin_users` is signed straight back out with an explanation and the players table is never requested |
+
+The suite grew 54 → 62 with the Infinity Mode update — eight new tests:
 
 | Test | What it proves |
 |------|----------------|
@@ -46,9 +68,10 @@ The suite grew 54 → **62** with the Infinity Mode update — eight new tests:
 | **F10** | Count-up clock (00:00 → 02:00 after a 2-minute jump), **no time limit ever ends the run**, the 3rd wrong ends it exactly once with `timeStayed`, result saved, no level attempt recorded |
 | **G16** | Choose Level shows 7 cards with Infinity `READY` after Level 6; Infinity plays (9 tiles, `00:00`, `Infinity` chip, no countdown track); third wrong → end screen with "Time stayed"; progress untouched; All-Complete still follows Level 6 |
 | **G17** | Statistics: Infinity record titled "Infinity Record" with **"Time stayed"**; levels keep **"Time Taken"**; still `x / 6` |
-| **G18** | Start page privacy notice (`#privacy-notice`) explains username, local storage, "Nothing is sent to a server" and why progress is kept; Statistics repeats "never uploaded" |
+| **G18** | Start page privacy notice (`#privacy-notice`) explains username, local storage, "… nothing is sent to a server **unless you choose to share your results below**" and why progress is kept; Statistics repeats "never uploaded" (off state) |
 
-Failures actually observed and fixed during this update:
+Failures actually observed and fixed during the Infinity update (kept for
+history):
 
 - **Game bug (real):** `startNextRound` still called `generateRound(state.level)`,
   which throws `Unknown level: infinity` — so the second Infinity round never
@@ -75,10 +98,13 @@ the start-form validation states, and the DOM contract each screen must satisfy
 (`#username-form`, `#word-grid`, `.word-tile[data-word-index]`, `#timer-text`,
 `#correct-count`, `#wrong-count`, `#feedback`, `#total-correct`,
 `#total-wrong`, `#levels-completed-count`, `#change-username-form`,
-`#privacy-notice`, and the action names `play`, `statistics`, `go-home`,
-`stats-prev`, `stats-next`, `change-username`, `cancel-username-change`,
-`retry`, `continue`, `all-yes`, `all-no`, `choose-level`, `choose-infinity`,
-`choose-home`, `home2-play`, `home2-back`).
+`#privacy-notice`, `#sync-optin`, `#sync-optin-text`, `#sync-status`, and
+the action names `play`, `statistics`, `go-home`, `stats-prev`, `stats-next`,
+`change-username`, `cancel-username-change`, `retry`, `continue`, `all-yes`,
+`all-no`, `choose-level`, `choose-infinity`, `choose-home`, `home2-play`,
+`home2-back`, `sync-agree`, `sync-decline`, `toggle-share`).
+It also covers the Supabase sharing layer and the admin page logic
+(section H, with `fetch` mocked so the suite needs no network).
 
 ## 2. Manual browser walkthrough (scripted in-page, real app)
 
@@ -257,10 +283,11 @@ Repeated the phone-width check from section 4 in a **360 × 640 iframe**:
 
 ### 6.1 Automated
 
-See section 1: **62/62 PASS** (`TESTS PASSED (62/62)`), zero failures, run
-**twice consecutively**, after fixing the one real game bug the new tests
-exposed (`startNextRound` threw `Unknown level: infinity`) and three
-test-harness issues.
+At that point the suite stood at **62/62 PASS** (`TESTS PASSED (62/62)`),
+zero failures, run **twice consecutively**, after fixing the one real game bug
+the new tests exposed (`startNextRound` threw `Unknown level: infinity`) and
+three test-harness issues. The Supabase update that followed grew the suite
+to 77 (see section 1 and section 7).
 
 ### 6.2 Manual verification (scripted in-page, real app, real DOM + storage)
 
@@ -328,3 +355,94 @@ game — the API must live on a separate service.
 - The 360 × 640 responsive check was not repeated for the Infinity screens
   this run (the Infinity HUD/grid reuse the proven Level-6 layout; the 7th
   Choose Level card is the same card component).
+
+## 7. Supabase opt-in + admin statistics run (8 December 2026)
+
+### 7.1 Automated
+
+See section 1: **77/77 PASS** (`TESTS PASSED (77/77)`), zero failures, run
+**twice consecutively** with the shipped (empty-placeholder) config in place,
+including the fifteen new section-H tests that mock `fetch` so the suite
+needs no network.
+
+### 7.2 Failures actually observed during this update and fixed
+
+The first section-H run scored **70/76**. Root causes, in the order they were
+found:
+
+| Where | Symptom | Cause | Fix |
+|---|---|---|---|
+| `js/admin.js` (real bug) | H10–H13: every admin section stayed hidden, so no sign-in, no table | `show()` set `el.hidden = el !== section` — comparing an **element** to a **string** (always true), so every section was hidden every time | `el.hidden = name !== section` |
+| `js/supabase-core.js` (real bug) | H7/H8: an expired session was not refreshed and *Stop sharing* targeted the wrong user id | `readSession()` preferred the in-memory copy over Storage, so clearing the key (stop sharing / sign out / another tab) had no effect until reload | Storage is now authoritative whenever it works; memory is only the fallback for blocked storage |
+| `css/style.css` (pre-existing visual bug, found on the screenshot pass) | The *change username* form was visible on Statistics although marked `hidden` | `.panel { display: flex }` overrides the UA `[hidden]` rule | Global `[hidden] { display: none !important; }` |
+| `mock_supabase.py` (test scaffolding only) | One *Stop sharing* request got 403 | The mock sliced the filter with `target[4:]` instead of `target[3:]` for the `"eq."` prefix, so the user id never matched | Fixed in the Temp mock; the game's DELETE request had been correct all along |
+
+Re-run after the fixes: **76/76**, then H15 was added (non-admin account
+refused) → **77/77, twice in a row**.
+
+### 7.3 Manual end-to-end verification (real pages, real HTTP)
+
+Because no Supabase project exists yet, the whole flow was exercised against
+a local mock of the Supabase Auth + Data API (`mock_supabase.py`, kept in the
+Temp folder — **not** part of the repository; its admin password is randomly
+generated at each start and printed to its own log, so no account details
+exist anywhere in the project). `js/supabase-config.js` was pointed at the
+mock for this run and **reverted to empty placeholders afterwards** (H1
+guards this).
+
+- **Opt-in flow:** fresh player → Start page shows `#privacy-notice` plus the
+  `#sync-optin` card, status *"Sharing is OFF — nothing ever leaves this
+  device unless you agree."*, **Yes / No** buttons (screenshot). Pressing
+  *Yes* → anonymous sign-in → consent recorded → status flips to
+  *"Sharing is ON — your statistics are sent to the creator after each
+  finished run."*, the card swaps to **Manage sharing in Statistics**.
+- **Access control, live:** with the same public anon key —
+  - **no session** → `GET /rest/v1/players` returned **`[]`** (zero rows),
+    from the game page *and* from the admin page;
+  - **player session** → exactly **1 row** (their own).
+- **Data uploaded:** saving the username through the real form then seeding
+  three finished attempts + an Infinity run and pushing produced a row with
+  `username: "CloudKid"`, `completedLevels [1,2]`, `attempts` ×3 (win, win,
+  loss) and `infinity { plays 1, correct 21, wrong 3, rounds 24,
+  timeStayed 347 }`. Changing the username later re-uploaded it (row read
+  back as `CloudKid`).
+- **Statistics page (ON):** share box reads *"Sharing is ON — your username
+  and statistics are sent to Supabase for the creator only."* with the
+  **Stop sharing & delete my data** button and **no** false "never uploaded"
+  claim (screenshot).
+- **Admin sign-in:** wrong password → *"Email or password is incorrect."*,
+  panel stays closed, table rows 0, exactly one request made. Correct
+  password → panel opens (login form hidden), session in `sessionStorage`.
+- **Admin statistics display:** table row **`CloudKid | 2 / 6 | 25 | 5 | date |
+  21 correct · 5 min 47 s stayed | Details`**; the expanded **Details** block
+  lists *Completed levels: Level 1, Level 2 (2 / 6)*, the latest result per
+  level (incl. *Level 3 — lost (time)*), the Infinity breakdown
+  (*1 run — latest 21 correct / 3 wrong in 5 min 47 s stayed (24 rounds)*)
+  and lifetime totals (screenshot). This is the required "completed levels,
+  level results and Infinity Mode results".
+- **Stop sharing, live:** pressed the Statistics button → status *"Sharing
+  stopped and your record was deleted from Supabase."*, consent + session
+  cleared, local game data intact, and a fresh admin sign-in then showed
+  **"No players yet."** — i.e. the row was really deleted server-side.
+- **Sign out:** admin logout returns to the login form with the session
+  removed from `sessionStorage`.
+- **Unconfigured state after reverting the placeholders:** game shows
+  *"Sharing is not set up in this copy of the game yet — nothing can be
+  sent."* with the agree button disabled; admin shows the **"Supabase not
+  connected yet"** setup panel (login/panel hidden).
+- **Console:** **0 JavaScript errors** on both pages; the only error entries
+  seen during the run were the browser's own logs of the two *intentional*
+  wrong-password 400 responses and one 403 from the mock-slice bug above.
+
+### 7.4 Not covered / remaining
+
+- **No real Supabase project was connected** — creating the project, enabling
+  anonymous sign-ins, running `docs/supabase-schema.sql`, creating the admin
+  user and pasting the URL/anon key are the user's setup steps (README, section
+  "Connect Supabase"). Until then the game ships unconfigured and sends
+  nothing (verified by H1/H5 and the live unconfigured-state check).
+- The admin path "authenticated but not registered in `admin_users`" is
+  covered by the H15 mock test; it could not be produced against the mock's
+  password endpoint (the mock only authenticates its single admin user).
+- Real-world specifics not reproducible locally: Supabase's own rate limits
+  (30 anonymous sign-ins/hour/IP), CORS configuration and JWT lifetimes.
