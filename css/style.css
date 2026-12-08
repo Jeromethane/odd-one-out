@@ -544,6 +544,28 @@ label { display: block; font-weight: 600; margin-bottom: 0.4em; text-align: left
   line-height: 1.55;
 }
 
+/* --- Privacy notice ------------------------------------------------------ */
+.privacy-note {
+  margin: 0.9rem 0 0;
+  padding: 0.75rem 0.9rem;
+  background: rgba(38, 156, 239, 0.08);
+  border: 1px solid var(--c-line-soft);
+  border-radius: var(--radius);
+  color: var(--c-muted);
+  font-size: 0.8rem;
+  line-height: 1.55;
+  text-align: left;
+}
+.privacy-note strong { color: var(--c-text); }
+
+.privacy-mini {
+  margin: 0.9rem 0 0;
+  color: var(--c-muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
 /* --- Statistics ---------------------------------------------------------- */
 .record-title {
   margin: 0;
@@ -669,6 +691,11 @@ label { display: block; font-weight: 600; margin-bottom: 0.4em; text-align: left
   cursor: not-allowed;
 }
 .level-card:disabled .level-card-meta { color: #6d8296; }
+
+/* Infinity Mode card (unlocked after the final level). */
+.level-card--infinity { border-color: rgba(38, 156, 239, 0.65); }
+.level-card--infinity .level-number { color: var(--c-frame); letter-spacing: 2px; }
+.level-card--infinity:disabled { border-color: #1b4562; }
 
 /* --- Result screens (completed / lost / all complete) -------------------- */
 .result-art { width: clamp(120px, 34vw, 172px); height: auto; display: block; margin: 0 auto; }
