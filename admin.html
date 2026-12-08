@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Never list the admin page in search engines. -->
+  <meta name="robots" content="noindex, nofollow">
+  <title>Odd One Out — Admin</title>
+  <link rel="icon" href="assets/icons/brain.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    /* Minimal page chrome for the admin view — reuses the game palette. */
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 2rem 1rem 3rem;
+    }
+    .admin-wrap {
+      width: min(100%, 860px);
+      color: var(--c-text);
+      font-family: var(--font-body, "Poppins", sans-serif);
+    }
+    .admin-wrap h1 {
+      font-family: var(--font-display, "Baloo 2", cursive);
+      font-size: clamp(1.5rem, 5vw, 2.1rem);
+      margin: 0;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+    .admin-sub { color: var(--c-muted); margin: 0.2rem 0 1.4rem; }
+    .admin-card {
+      background: var(--c-surface);
+      border: 2px solid var(--c-line-soft);
+      border-radius: var(--radius);
+      padding: 1.2rem 1.4rem;
+      margin-bottom: 1.2rem;
+      line-height: 1.6;
+      font-size: 0.92rem;
+    }
+    .admin-card h2 {
+      font-family: var(--font-display, "Baloo 2", cursive);
+      font-size: 1.15rem;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin: 0 0 0.6rem;
+    }
+    .admin-card code {
+      background: var(--c-bg-deep);
+      padding: 0.1em 0.4em;
+      border-radius: 6px;
+      font-size: 0.85em;
+    }
+    .admin-form label { display: block; margin-bottom: 0.8rem; font-size: 0.85rem; color: var(--c-muted); }
+    .admin-form input {
+      display: block;
+      width: 100%;
+      margin-top: 0.25rem;
+      padding: 0.6rem 0.75rem;
+      background: var(--c-bg-deep);
+      border: 1px solid var(--c-line-soft);
+      border-radius: 8px;
+      color: var(--c-text);
+      font-size: 0.95rem;
+    }
+    .admin-form input:focus { outline: 2px solid var(--c-focus); outline-offset: 1px; }
+    .admin-bar { display: flex; gap: 0.6rem; align-items: center; margin-bottom: 0.9rem; flex-wrap: wrap; }
+    .admin-bar .spacer { flex: 1; }
+    .admin-bar button {
+      background: var(--c-surface-hi);
+      border: 1px solid var(--c-line-soft);
+      border-radius: 8px;
+      color: var(--c-text);
+      padding: 0.45rem 0.9rem;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    .admin-bar button:hover { background: var(--c-line); border-color: var(--c-line); }
+    .admin-error { color: var(--c-bad-bright); font-size: 0.85rem; min-height: 1.2em; }
+    table.admin-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    .admin-table th, .admin-table td {
+      text-align: left;
+      padding: 0.55rem 0.6rem;
+      border-bottom: 1px solid var(--c-line-soft);
+    }
+    .admin-table th {
+      font-family: var(--font-display, "Baloo 2", cursive);
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      font-size: 0.78rem;
+      color: var(--c-frame);
+    }
+    .admin-table td { color: var(--c-text); }
+    .admin-table td.muted { color: var(--c-muted); }
+    .admin-empty { color: var(--c-muted); }
+    .admin-note { color: var(--c-muted); font-size: 0.8rem; }
+    .admin-scroll { overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <main class="admin-wrap">
+    <h1>Odd One Out — Admin</h1>
+    <p class="admin-sub">Player statistics · staff only · contains no secrets</p>
+
+    <!-- Shown when no API endpoint is configured in js/admin.js -->
+    <section id="admin-setup" class="admin-card" hidden>
+      <h2>Backend not configured</h2>
+      <p>
+        This page is a viewer only: it holds <strong>no database, no admin
+        password and no secret key</strong>, so on its own it can show nothing.
+        Player results live in each player's own browser (localStorage) and are
+        never sent anywhere from the game.
+      </p>
+      <p>
+        To see everyone's statistics you must first stand up the central
+        backend described in
+        <code>docs/backend-and-admin.md</code> (database + authenticated API),
+        then put its plain base URL — a URL is not a secret — into
+        <code>API_BASE</code> at the top of <code>js/admin.js</code>.
+        The backend verifies your admin login and only then returns data.
+      </p>
+    </section>
+
+    <!-- Admin login: credentials are typed here and verified SERVER-SIDE. -->
+    <section id="admin-login" class="admin-card" hidden>
+      <h2>Admin sign in</h2>
+      <form id="admin-login-form" class="admin-form" novalidate>
+        <label>Username
+          <input id="admin-username" type="text" autocomplete="username" required>
+        </label>
+        <label>Password
+          <input id="admin-password" type="password" autocomplete="current-password" required>
+        </label>
+        <button class="btn btn--primary" type="submit">Sign in</button>
+        <p id="admin-login-error" class="admin-error" role="alert"></p>
+      </form>
+      <p class="admin-note">
+        Credentials are sent only to your backend over HTTPS and checked there.
+        Nothing about the admin is kept in this file or in the page's code.
+      </p>
+    </section>
+
+    <!-- Authenticated data view -->
+    <section id="admin-panel" hidden>
+      <div class="admin-bar">
+        <span id="admin-who" class="admin-note"></span>
+        <span class="spacer"></span>
+        <button id="admin-refresh" type="button">Refresh</button>
+        <button id="admin-logout" type="button">Sign out</button>
+      </div>
+      <p id="admin-error" class="admin-error" role="alert"></p>
+      <div class="admin-scroll">
+        <table class="admin-table" id="admin-table" hidden>
+          <thead>
+            <tr>
+              <th scope="col">Username</th>
+              <th scope="col">Levels</th>
+              <th scope="col">Correct</th>
+              <th scope="col">Wrong</th>
+              <th scope="col">Last played</th>
+              <th scope="col">Infinity</th>
+            </tr>
+          </thead>
+          <tbody id="admin-tbody"></tbody>
+        </table>
+      </div>
+      <p id="admin-empty" class="admin-empty" hidden>No players yet.</p>
+    </section>
+  </main>
+
+  <script src="js/admin.js"></script>
+</body>
+</html>
