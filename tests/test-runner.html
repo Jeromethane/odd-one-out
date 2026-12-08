@@ -32,13 +32,20 @@
   <div id="app"></div>
 
   <!-- Same script order as index.html (game.js before statistics.js,
-       because statistics derives its level list from game.js) -->
+       because statistics derives its level list from game.js), plus the
+       Supabase layer and the admin page logic (admin.js only auto-runs on
+       admin.html, which contains the login form — here it just exports
+       OWG_ADMIN for the tests in section H). -->
   <script src="../js/wordbank.js"></script>
   <script src="../js/storage.js"></script>
   <script src="../js/game.js"></script>
   <script src="../js/statistics.js"></script>
   <script src="../js/navigation.js"></script>
+  <script src="../js/supabase-config.js"></script>
+  <script src="../js/supabase-core.js"></script>
+  <script src="../js/supabase-sync.js"></script>
   <script src="../js/app.js"></script>
+  <script src="../js/admin.js"></script>
 
   <script>
     "use strict";
@@ -81,6 +88,61 @@
         : { username: "Tester", completedLevels: [], seq: 0, attempts: [] };
       data.infinity = record;
       window.localStorage.setItem(OWG.storage.STORAGE_KEY, JSON.stringify(data));
+    }
+
+    /* --- helpers for the Supabase section (H) -------------------------- */
+
+    /** Replace window.fetch with a spy; always restore with .restore(). */
+    function mockFetch(handler) {
+      var original = window.fetch;
+      var calls = [];
+      window.fetch = function (url, opts) {
+        var call = { url: String(url), opts: opts || {} };
+        calls.push(call);
+        return Promise.resolve(handler(call.url, call.opts, calls));
+      };
+      return {
+        calls: calls,
+        restore: function () { window.fetch = original; }
+      };
+    }
+
+    function jsonResponse(status, body) {
+      return {
+        ok: status >= 200 && status < 300,
+        status: status,
+        json: function () { return Promise.resolve(body); }
+      };
+    }
+
+    /** Point the shipped config at a fake project for one test. */
+    function withFakeSupabaseConfig() {
+      var original = window.OWG_SUPABASE;
+      window.OWG_SUPABASE = { url: "https://unit-test.supabase.co", anonKey: "test-anon-key" };
+      return function restore() { window.OWG_SUPABASE = original; };
+    }
+
+    /** Drop consent + both sessions (player localStorage / admin sessionStorage). */
+    function clearSyncState() {
+      window.localStorage.removeItem(OWG.sync.CONSENT_KEY);
+      window.localStorage.removeItem(OWG.supabase.SESSION_KEY);
+      window.sessionStorage.removeItem(OWG.supabase.SESSION_KEY);
+    }
+
+    /** The admin page's element structure, so OWG_ADMIN can run standalone. */
+    function buildAdminFixture() {
+      var fixture = document.createElement("div");
+      fixture.innerHTML =
+        '<section id="admin-setup" hidden></section>' +
+        '<section id="admin-login" hidden><form id="admin-login-form">' +
+        '<input id="admin-email"><input id="admin-password">' +
+        '<p id="admin-login-error"></p></form></section>' +
+        '<section id="admin-panel" hidden>' +
+        '<span id="admin-who"></span><p id="admin-error"></p>' +
+        '<table id="admin-table" hidden><tbody id="admin-tbody"></tbody></table>' +
+        '<p id="admin-empty" hidden></p></section>';
+      document.body.appendChild(fixture);
+      return fixture;
     }
 
     /* ======================================================================
@@ -1313,7 +1375,8 @@
       var text = notice.textContent;
       assert(text.indexOf("username") !== -1, "mentions the username");
       assert(text.indexOf("local storage") !== -1, "says data is stored locally");
-      assert(text.indexOf("Nothing is sent to a server") !== -1, "says nothing is uploaded");
+      assert(text.indexOf("unless you choose to share") !== -1,
+        "says nothing is uploaded unless the player agrees to share");
       assert(text.indexOf("progress") !== -1, "explains why the data is kept");
       assert(text.indexOf("Infinity") !== -1, "mentions the Infinity Mode result");
 
@@ -1322,6 +1385,536 @@
       OWG.navigation.goStatistics();
       assert(document.getElementById("app").textContent.indexOf("never uploaded") !== -1,
         "statistics repeats the local-only notice");
+    });
+
+    /* ======================================================================
+       H. SUPABASE OPT-IN, SYNC & ADMIN ACCESS CONTROL
+       (Supabase itself is mocked at the fetch layer — no network needed.)
+       ====================================================================== */
+
+    test("H1 — the shipped Supabase config contains only empty placeholders", async function () {
+      var text = await (await fetch("../js/supabase-config.js")).text();
+      assert(text.indexOf('url: ""') !== -1, "url placeholder must stay empty in the repo");
+      assert(text.indexOf('anonKey: ""') !== -1, "anon key placeholder must stay empty in the repo");
+      assertEqual(window.OWG_SUPABASE.url, "", "no URL configured in the shipped file");
+      assertEqual(window.OWG_SUPABASE.anonKey, "", "no key configured in the shipped file");
+      assertEqual(OWG.supabase.isConfigured(), false, "client reports: not configured");
+      assertEqual(OWG.sync.isConfigured(), false, "sync reports: not configured");
+    });
+
+    test("H2 — no privileged keys or credentials exist in any front-end file", async function () {
+      var files = [
+        "../js/supabase-config.js", "../js/supabase-core.js", "../js/supabase-sync.js",
+        "../js/admin.js", "../index.html", "../admin.html"
+      ];
+      var banned = [
+        { name: "a JWT / access token literal", pattern: /eyJhbGciOi/ },
+        { name: "a Supabase secret key (sb_secret_)", pattern: /sb_secret_/ },
+        { name: "a legacy privileged key (sbp_)", pattern: /sbp_[A-Za-z0-9]/ }
+      ];
+      for (var i = 0; i < files.length; i++) {
+        var text = await (await fetch(files[i])).text();
+        banned.forEach(function (entry) {
+          assert(!entry.pattern.test(text), files[i] + " contains " + entry.name);
+        });
+      }
+    });
+
+    test("H3 — the opt-in notice explains what, why, who and how to stop", function () {
+      resetStorage();
+      clearSyncState();
+      OWG.navigation.startApp();
+
+      var card = document.getElementById("sync-optin");
+      assert(card !== null, "opt-in card present on the Start page");
+      var notice = document.getElementById("privacy-notice");
+      assert(notice !== null, "privacy notice still present");
+
+      var text = document.getElementById("sync-optin-text").textContent.toLowerCase();
+      assert(text.indexOf("supabase") !== -1, "names Supabase as the destination");
+      assert(text.indexOf("username") !== -1, "says the username is shared");
+      assert(text.indexOf("statistics") !== -1, "says game statistics are shared");
+      assert(text.indexOf("creator") !== -1, "says only the creator can view them");
+      assert(text.indexOf("password-protected") !== -1, "explains how the creator signs in");
+      assert(text.indexOf("stop sharing") !== -1, "explains how to stop sharing");
+      assert(text.indexOf("deletes your record") !== -1, "explains deletion of the record");
+      assert(text.indexOf("nothing is sent until you agree") !== -1, "consent is explicit");
+
+      assert(document.querySelector('[data-action="sync-decline"]') !== null,
+        "a decline button is offered");
+      assert(document.getElementById("sync-status") !== null, "status line present");
+      assertEqual(OWG.sync.isOptedIn(), false, "starts opted OUT");
+    });
+
+    test("H4 — before the player agrees, no network request is ever made", async function () {
+      resetStorage();
+      clearSyncState();
+      var restoreConfig = withFakeSupabaseConfig();
+      var mock = mockFetch(function () { return jsonResponse(200, {}); });
+      try {
+        assertEqual(OWG.sync.isOptedIn(), false, "starts opted out");
+        var pushed = await OWG.sync.push();
+        assert(pushed.ok && pushed.skipped, "push skips without consent");
+        var declined = await OWG.sync.decline();
+        assert(declined.ok, "decline succeeds");
+        var stopped = await OWG.sync.stopSharing();
+        assert(stopped.ok, "stopSharing is a safe no-op without consent");
+        assertEqual(mock.calls.length, 0, "zero network requests while not opted in");
+      } finally {
+        mock.restore();
+        restoreConfig();
+        clearSyncState();
+      }
+    });
+
+    test("H5 — with Supabase unconfigured, agreeing sends nothing and records no consent", async function () {
+      resetStorage();
+      clearSyncState();
+      var mock = mockFetch(function () { return jsonResponse(200, {}); });
+      try {
+        assertEqual(OWG.supabase.isConfigured(), false, "shipped config is unconfigured");
+        var res = await OWG.sync.agree();
+        assertEqual(res.ok, false, "agree refuses");
+        assert(res.error.indexOf("not connected") !== -1, "explains that Supabase is missing");
+        assertEqual(mock.calls.length, 0, "no requests sent");
+        assertEqual(OWG.sync.isOptedIn(), false, "no consent recorded");
+      } finally {
+        mock.restore();
+        clearSyncState();
+      }
+    });
+
+    test("H6 — agreeing signs in anonymously and uploads username + all statistics", async function () {
+      resetStorage();
+      clearSyncState();
+      seed([makeAttempt(1, "win", 13, 1, 1), makeAttempt(2, "loss", 4, 3, 2)], [1], "SyncKid");
+      seedInfinity({ plays: 2, correct: 21, wrong: 3, rounds: 24, timeStayed: 347, endedAt: Date.now() });
+
+      var restoreConfig = withFakeSupabaseConfig();
+      var mock = mockFetch(function (url) {
+        if (url.indexOf("/auth/v1/signup") !== -1) {
+          return jsonResponse(200, {
+            access_token: "player-access-token", refresh_token: "player-refresh",
+            expires_in: 3600, user: { id: "player-1" }
+          });
+        }
+        if (url.indexOf("/rest/v1/players") !== -1) return jsonResponse(201, null);
+        return jsonResponse(404, { message: "unexpected endpoint " + url });
+      });
+
+      try {
+        var res = await OWG.sync.agree();
+        assert(res.ok, "agree succeeded (" + res.error + ")");
+        assert(res.pushed, "the first upload succeeded");
+        assertEqual(OWG.sync.isOptedIn(), true, "consent recorded after agreeing");
+
+        assertEqual(mock.calls.length, 2, "exactly two requests: sign-in then upsert");
+        assert(mock.calls[0].url.indexOf("/auth/v1/signup") !== -1,
+          "anonymous sign-in happens first (no email, no password)");
+
+        var upsert = mock.calls[1];
+        assert(upsert.url.indexOf("/rest/v1/players") !== -1, "row upsert second");
+        assertEqual(upsert.opts.method, "POST", "row is written with POST");
+        assert(upsert.opts.headers.Authorization.indexOf("Bearer player-access-token") === 0,
+          "session JWT attached");
+        assertEqual(upsert.opts.headers.apikey, "test-anon-key", "public anon key attached");
+
+        var body = JSON.parse(upsert.opts.body);
+        assertEqual(body[0].user_id, "player-1", "row keyed to the session user (RLS)");
+        assertEqual(body[0].username, "SyncKid", "username uploaded");
+        assertEqual(body[0].game_data.completedLevels[0], 1, "completed levels uploaded");
+        assertEqual(body[0].game_data.attempts.length, 2, "every level result uploaded");
+        assertEqual(body[0].game_data.attempts[1].outcome, "loss", "losses included too");
+        assert(body[0].game_data.infinity !== undefined && body[0].game_data.infinity.timeStayed === 347,
+          "Infinity Mode result uploaded");
+      } finally {
+        mock.restore();
+        restoreConfig();
+        clearSyncState();
+        resetStorage();
+      }
+    });
+
+    test("H7 — an expired sharing session is refreshed before the upload", async function () {
+      resetStorage();
+      clearSyncState();
+      seed([makeAttempt(1, "win", 13, 0, 1)], [1], "Refresher");
+
+      var restoreConfig = withFakeSupabaseConfig();
+      window.localStorage.setItem(OWG.sync.CONSENT_KEY,
+        JSON.stringify({ optedIn: true, at: Date.now() }));
+      window.localStorage.setItem(OWG.supabase.SESSION_KEY, JSON.stringify({
+        access_token: "expired-token", refresh_token: "old-refresh",
+        expires_at: Date.now() - 1000, user_id: "player-1"
+      }));
+
+      var mock = mockFetch(function (url) {
+        if (url.indexOf("grant_type=refresh_token") !== -1) {
+          return jsonResponse(200, {
+            access_token: "fresh-token", refresh_token: "new-refresh",
+            expires_in: 3600, user: { id: "player-1" }
+          });
+        }
+        if (url.indexOf("/rest/v1/players") !== -1) return jsonResponse(200, null);
+        return jsonResponse(404, { message: "unexpected endpoint " + url });
+      });
+
+      try {
+        var res = await OWG.sync.push();
+        assert(res.ok, "push succeeded (" + res.error + ")");
+        assertEqual(mock.calls.length, 2, "refresh then upsert");
+        assert(mock.calls[0].url.indexOf("grant_type=refresh_token") !== -1, "token refreshed first");
+        assertEqual(JSON.parse(mock.calls[0].opts.body).refresh_token, "old-refresh",
+          "old refresh token sent");
+        assert(mock.calls[1].opts.headers.Authorization.indexOf("Bearer fresh-token") === 0,
+          "upload uses the fresh token");
+      } finally {
+        mock.restore();
+        restoreConfig();
+        clearSyncState();
+        resetStorage();
+      }
+    });
+
+    test("H8 — Stop sharing deletes the server record and keeps local data", async function () {
+      resetStorage();
+      clearSyncState();
+      seed([makeAttempt(1, "win", 13, 0, 1)], [1], "Leaver");
+
+      var restoreConfig = withFakeSupabaseConfig();
+      window.localStorage.setItem(OWG.sync.CONSENT_KEY,
+        JSON.stringify({ optedIn: true, at: Date.now() }));
+      window.localStorage.setItem(OWG.supabase.SESSION_KEY, JSON.stringify({
+        access_token: "leaver-token", refresh_token: "leaver-refresh",
+        expires_at: Date.now() + 3600000, user_id: "player-9"
+      }));
+
+      var mock = mockFetch(function (url, opts) {
+        if (opts.method === "DELETE") return jsonResponse(204, null);
+        if (url.indexOf("/auth/v1/logout") !== -1) return jsonResponse(204, null);
+        return jsonResponse(404, { message: "unexpected endpoint " + url });
+      });
+
+      try {
+        var res = await OWG.sync.stopSharing();
+        assert(res.ok, "stopSharing succeeded (" + res.error + ")");
+        assertEqual(window.localStorage.getItem(OWG.sync.CONSENT_KEY), null, "consent cleared");
+        assertEqual(window.localStorage.getItem(OWG.supabase.SESSION_KEY), null, "session cleared");
+
+        var del = mock.calls.filter(function (c) { return c.opts.method === "DELETE"; })[0];
+        assert(del !== undefined, "a DELETE request was sent");
+        assert(del.url.indexOf("user_id=eq.player-9") !== -1, "only the own row is targeted");
+        assert(mock.calls.some(function (c) { return c.url.indexOf("/auth/v1/logout") !== -1; }),
+          "the anonymous session is signed out");
+
+        var data = JSON.parse(window.localStorage.getItem(OWG.storage.STORAGE_KEY));
+        assertEqual(data.username, "Leaver", "local username untouched");
+        assertEqual(data.attempts.length, 1, "local attempts untouched");
+        assertEqual(data.completedLevels[0], 1, "local progress untouched");
+      } finally {
+        mock.restore();
+        restoreConfig();
+        clearSyncState();
+        resetStorage();
+      }
+    });
+
+    test("H9 — the admin summariser turns a player row into complete statistics", function () {
+      var row = {
+        username: "StatKid",
+        game_data: {
+          username: "StatKid",
+          completedLevels: [3, 1, 2],
+          attempts: [
+            { level: 1, outcome: "win", reason: "target", correct: 13, wrong: 1, rounds: 14, timeTaken: 96, endedAt: 1000 },
+            { level: 2, outcome: "loss", reason: "time", correct: 4, wrong: 2, rounds: 6, timeTaken: 120, endedAt: 2000 },
+            { level: 1, outcome: "win", reason: "target", correct: 15, wrong: 0, rounds: 15, timeTaken: 80, endedAt: 3000 }
+          ],
+          infinity: { plays: 2, correct: 21, wrong: 3, rounds: 24, timeStayed: 347, endedAt: 4000 }
+        }
+      };
+
+      var s = OWG_ADMIN.summarizePlayer(row);
+      assertEqual(s.username, "StatKid", "username");
+      assertEqual(s.levelsDone, 3, "three completed levels");
+      assertEqual(s.completedLevels.join(","), "1,2,3", "levels sorted ascending");
+      assertEqual(s.correct, 32, "correct totals summed from attempts");
+      assertEqual(s.wrong, 3, "wrong totals summed from attempts");
+      assertEqual(s.lastPlayedAt, 4000, "last played = latest attempt OR infinity end");
+      assertEqual(s.infinity.plays, 2, "Infinity plays");
+      assertEqual(s.infinity.timeStayed, 347, "Infinity time stayed");
+      assertEqual(s.latestByLevel[1].correct, 15, "latest attempt wins per level");
+
+      var html = OWG_ADMIN.buildDetailHtml(s);
+      assert(html.indexOf("Level 1, Level 2, Level 3 (3 / 6)") !== -1, "completed levels listed");
+      assert(html.indexOf("Level 1 — completed, 15 correct / 0 wrong, 1 min 20 s") !== -1,
+        "latest per-level result shown");
+      assert(html.indexOf("Level 2 — lost (time), 4 correct / 2 wrong, 2 min") !== -1,
+        "losses shown with their reason");
+      assert(html.indexOf("2 runs — latest 21 correct / 3 wrong in 5 min 47 s stayed (24 rounds)") !== -1,
+        "Infinity Mode result shown");
+    });
+
+    test("H10 — the admin page requests nothing until an admin signs in", async function () {
+      var fixture = buildAdminFixture();
+      clearSyncState();
+      var restoreConfig = withFakeSupabaseConfig();
+      var mock = mockFetch(function () { return jsonResponse(200, []); });
+      try {
+        OWG_ADMIN.init();
+        assertEqual(OWG_ADMIN.decideState(false, false), "setup", "unconfigured -> setup panel");
+        assertEqual(OWG_ADMIN.decideState(true, false), "login", "configured, no session -> login");
+        assertEqual(OWG_ADMIN.decideState(true, true), "panel", "configured + session -> panel");
+
+        assert(!document.getElementById("admin-login").hidden, "login form visible");
+        assert(document.getElementById("admin-panel").hidden, "data panel hidden");
+        assert(document.getElementById("admin-table").hidden, "no table rendered");
+        assertEqual(mock.calls.length, 0, "zero requests before sign-in");
+      } finally {
+        mock.restore();
+        restoreConfig();
+        clearSyncState();
+        fixture.remove();
+      }
+    });
+
+    test("H11 — admin sign-in renders the opted-in players' statistics", async function () {
+      var fixture = buildAdminFixture();
+      clearSyncState();
+      var restoreConfig = withFakeSupabaseConfig();
+
+      var players = [
+        {
+          username: "WordWizard",
+          updated_at: "2026-12-08T10:00:00Z",
+          game_data: {
+            username: "WordWizard",
+            completedLevels: [1, 2, 3],
+            attempts: [
+              { level: 1, outcome: "win", reason: "target", correct: 13, wrong: 1, rounds: 14, timeTaken: 96, endedAt: 1712345678000 },
+              { level: 3, outcome: "win", reason: "target", correct: 6, wrong: 0, rounds: 6, timeTaken: 40, endedAt: 1712345679000 }
+            ],
+            infinity: { plays: 1, correct: 9, wrong: 3, rounds: 12, timeStayed: 125, endedAt: 1712345680000 }
+          }
+        },
+        {
+          username: "NoInfinity",
+          updated_at: "2026-12-07T09:00:00Z",
+          game_data: {
+            username: "NoInfinity",
+            completedLevels: [1],
+            attempts: [
+              { level: 1, outcome: "win", reason: "target", correct: 13, wrong: 0, rounds: 13, timeTaken: 90, endedAt: 1712345600000 }
+            ],
+            infinity: null
+          }
+        }
+      ];
+
+      var mock = mockFetch(function (url) {
+        if (url.indexOf("grant_type=password") !== -1) {
+          return jsonResponse(200, {
+            access_token: "admin-access-token", refresh_token: "admin-refresh",
+            expires_in: 3600, user: { id: "admin-1" }
+          });
+        }
+        if (url.indexOf("/rest/v1/admin_users") !== -1) {
+          return jsonResponse(200, [{ id: "admin-1", email: "creator@example.com" }]);
+        }
+        if (url.indexOf("/rest/v1/players") !== -1) return jsonResponse(200, players);
+        return jsonResponse(404, { message: "unexpected endpoint " + url });
+      });
+
+      try {
+        OWG_ADMIN.init();
+        document.getElementById("admin-email").value = "creator@example.com";
+        document.getElementById("admin-password").value = "typed-at-runtime";
+        document.getElementById("admin-login-form")
+          .dispatchEvent(new Event("submit", { cancelable: true }));
+        await sleep(30);
+
+        assert(!document.getElementById("admin-panel").hidden, "panel shown after sign-in");
+        assert(!document.getElementById("admin-table").hidden, "table shown");
+        assert(document.getElementById("admin-login").hidden, "login form gone");
+
+        var rows = document.querySelectorAll("#admin-tbody tr");
+        assertEqual(rows.length, 4, "2 player rows + 2 detail rows");
+        assert(rows[0].textContent.indexOf("WordWizard") !== -1, "username rendered");
+        assert(rows[0].textContent.indexOf("3 / 6") !== -1, "completed levels rendered");
+        assert(rows[0].textContent.indexOf("19") !== -1, "correct total rendered (13+6)");
+        assert(rows[0].textContent.indexOf("9 correct · 2 min 5 s stayed") !== -1,
+          "Infinity result rendered");
+        assert(rows[2].textContent.indexOf("NoInfinity") !== -1, "second player rendered");
+        assert(rows[2].textContent.indexOf("—") !== -1, "no Infinity shown as a dash");
+
+        assertEqual(mock.calls.length, 3, "password sign-in, admin check, players read");
+        assert(mock.calls[0].url.indexOf("grant_type=password") !== -1, "sign-in first");
+        assert(mock.calls[0].opts.headers.Authorization === undefined,
+          "sign-in carries no session token yet");
+        assertEqual(mock.calls[1].opts.headers.Authorization, "Bearer admin-access-token",
+          "admin check sent with the admin session");
+        assertEqual(mock.calls[2].opts.headers.Authorization, "Bearer admin-access-token",
+          "players read sent with the admin session");
+        assert(mock.calls[2].url.indexOf("/rest/v1/players?") !== -1, "players endpoint read");
+
+        /* open the Details block for the first player */
+        document.querySelector('[data-detail-index="0"]').click();
+        await sleep(5);
+        var detail = document.querySelector('[data-detail-for="0"]');
+        assert(!detail.hidden, "details row opens");
+        assert(detail.textContent.indexOf("Level 1 — completed, 13 correct / 1 wrong") !== -1,
+          "per-level results in details");
+        assert(detail.textContent.indexOf("1 run — latest 9 correct / 3 wrong in 2 min 5 s stayed") !== -1,
+          "Infinity details");
+      } finally {
+        mock.restore();
+        restoreConfig();
+        clearSyncState();
+        fixture.remove();
+      }
+    });
+
+    test("H12 — a refused admin sign-in shows an error and loads no player data", async function () {
+      var fixture = buildAdminFixture();
+      clearSyncState();
+      var restoreConfig = withFakeSupabaseConfig();
+
+      var mock = mockFetch(function (url) {
+        if (url.indexOf("grant_type=password") !== -1) {
+          return jsonResponse(400, {
+            error: "invalid_grant",
+            error_description: "Invalid login credentials"
+          });
+        }
+        return jsonResponse(500, { message: "no other call may happen" });
+      });
+
+      try {
+        OWG_ADMIN.init();
+        document.getElementById("admin-email").value = "creator@example.com";
+        document.getElementById("admin-password").value = "wrong-password";
+        document.getElementById("admin-login-form")
+          .dispatchEvent(new Event("submit", { cancelable: true }));
+        await sleep(30);
+
+        assert(document.getElementById("admin-login").hidden === false, "still on the login form");
+        assert(document.getElementById("admin-panel").hidden, "data panel never opened");
+        assert(document.getElementById("admin-tbody").textContent === "", "no player rows");
+        assert(document.getElementById("admin-login-error").textContent
+          .indexOf("Email or password is incorrect.") !== -1, "clear error message");
+        assertEqual(mock.calls.length, 1, "only the sign-in attempt was made");
+      } finally {
+        mock.restore();
+        restoreConfig();
+        clearSyncState();
+        fixture.remove();
+      }
+    });
+
+    test("H13 — an expired admin session returns to login with zero player data", async function () {
+      var fixture = buildAdminFixture();
+      clearSyncState();
+      var restoreConfig = withFakeSupabaseConfig();
+      window.sessionStorage.setItem(OWG.supabase.SESSION_KEY, JSON.stringify({
+        access_token: "expired-admin-token", refresh_token: "admin-refresh",
+        expires_at: Date.now() + 3600000, user_id: "admin-1"
+      }));
+
+      var mock = mockFetch(function (url) {
+        if (url.indexOf("/rest/v1/admin_users") !== -1) {
+          return jsonResponse(401, { message: "JWT expired" });
+        }
+        if (url.indexOf("/auth/v1/logout") !== -1) return jsonResponse(204, null);
+        return jsonResponse(500, { message: "players must never be requested here" });
+      });
+
+      try {
+        OWG_ADMIN.init();
+        await sleep(30);
+
+        assert(!document.getElementById("admin-login").hidden, "back on the login form");
+        assert(document.getElementById("admin-panel").hidden, "panel closed");
+        assert(document.getElementById("admin-tbody").textContent === "", "zero rows rendered");
+        assert(document.getElementById("admin-login-error").textContent
+          .indexOf("Session expired") !== -1, "explains the expiry");
+        assertEqual(window.sessionStorage.getItem(OWG.supabase.SESSION_KEY), null,
+          "session dropped");
+        assert(!mock.calls.some(function (c) { return c.url.indexOf("/rest/v1/players") !== -1; }),
+          "players table never read without a valid session");
+      } finally {
+        mock.restore();
+        restoreConfig();
+        clearSyncState();
+        fixture.remove();
+      }
+    });
+
+    test("H14 — Statistics offers the share toggle and reflects the consent state", function () {
+      resetStorage();
+      clearSyncState();
+      seed([makeAttempt(1, "win", 13, 0, 1)], [1], "ToggleKid");
+
+      OWG.navigation.startApp();
+      OWG.navigation.goStatistics();
+
+      var off = document.querySelector('[data-action="toggle-share"]');
+      assert(off !== null, "share toggle present on Statistics");
+      assert(off.textContent.indexOf("Share my results") !== -1, "off-state label");
+      assert(document.getElementById("app").textContent.indexOf("never uploaded") !== -1,
+        "off-state mini notice kept");
+
+      window.localStorage.setItem(OWG.sync.CONSENT_KEY,
+        JSON.stringify({ optedIn: true, at: Date.now() }));
+      try {
+        OWG.navigation.goStatistics();
+        var on = document.querySelector('[data-action="toggle-share"]');
+        assert(on.textContent.indexOf("Stop sharing") !== -1, "on-state label offers deletion");
+        assert(document.getElementById("app").textContent.indexOf("Sharing is ON") !== -1,
+          "on-state status shown");
+        assert(document.getElementById("app").textContent.indexOf("never uploaded") === -1,
+          "no false 'never uploaded' claim while sharing");
+      } finally {
+        clearSyncState();
+        resetStorage();
+      }
+    });
+
+    test("H15 — a signed-in user who is not a registered admin sees nothing", async function () {
+      var fixture = buildAdminFixture();
+      clearSyncState();
+      var restoreConfig = withFakeSupabaseConfig();
+      window.sessionStorage.setItem(OWG.supabase.SESSION_KEY, JSON.stringify({
+        access_token: "stranger-token", refresh_token: "stranger-refresh",
+        expires_at: Date.now() + 3600000, user_id: "stranger-1"
+      }));
+
+      var mock = mockFetch(function (url) {
+        if (url.indexOf("/rest/v1/admin_users") !== -1) {
+          return jsonResponse(200, []);   /* RLS: not in admin_users -> no row */
+        }
+        if (url.indexOf("/auth/v1/logout") !== -1) return jsonResponse(204, null);
+        return jsonResponse(500, { message: "players must never be requested here" });
+      });
+
+      try {
+        OWG_ADMIN.init();
+        await sleep(30);
+
+        assert(!document.getElementById("admin-login").hidden, "signed straight back out");
+        assert(document.getElementById("admin-panel").hidden, "data panel never opened");
+        assert(document.getElementById("admin-tbody").textContent === "", "zero rows rendered");
+        assert(document.getElementById("admin-login-error").textContent
+          .indexOf("not registered as an admin") !== -1, "explains the missing registration");
+        assertEqual(window.sessionStorage.getItem(OWG.supabase.SESSION_KEY), null,
+          "session dropped after the failed check");
+        assert(!mock.calls.some(function (c) { return c.url.indexOf("/rest/v1/players") !== -1; }),
+          "players table never read for a non-admin");
+      } finally {
+        mock.restore();
+        restoreConfig();
+        clearSyncState();
+        fixture.remove();
+      }
     });
 
     /* ======================================================================
