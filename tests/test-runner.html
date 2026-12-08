@@ -75,6 +75,13 @@
         correct: correct, wrong: wrong, rounds: correct + wrong, timeTaken: 30, endedAt: Date.now()
       };
     }
+    function seedInfinity(record) {
+      var raw = window.localStorage.getItem(OWG.storage.STORAGE_KEY);
+      var data = raw ? JSON.parse(raw)
+        : { username: "Tester", completedLevels: [], seq: 0, attempts: [] };
+      data.infinity = record;
+      window.localStorage.setItem(OWG.storage.STORAGE_KEY, JSON.stringify(data));
+    }
 
     /* ======================================================================
        A. WORD BANK INTEGRITY
@@ -192,6 +199,23 @@
       assertEqual(OWG.game.LAST_LEVEL, 6, "final level");
     });
 
+    test("B2 — Infinity Mode rules match the specification", function () {
+      var inf = OWG.game.INFINITY;
+      assertEqual(inf.wordsPerRound, 9, "nine words per round (8 main + 1 odd)");
+      assertEqual(inf.mainCount, 8, "eight main-category words");
+      assertEqual(inf.maxWrong, 2, "the third wrong answer ends the mode");
+      assertEqual(inf.group, "advanced", "same category pool as Level 6");
+      assertEqual(inf.required, Infinity, "no target can ever be reached");
+
+      // Infinity Mode must stay OUT of the regular six-level flow.
+      assertEqual(OWG.game.LEVEL_ORDER.length, 6, "six regular levels only");
+      assertEqual(OWG.game.LAST_LEVEL, 6, "final regular level is still 6");
+      assert(OWG.game.LEVEL_ORDER.indexOf("infinity") === -1, "not in LEVEL_ORDER");
+      assertEqual(OWG.statistics.ALL_LEVELS.length, 6, "ALL_LEVELS still six entries");
+      assertEqual(OWG.statistics.ALL_RECORDS.length, 7, "6 level records + 1 Infinity record");
+      assertEqual(OWG.statistics.ALL_RECORDS[6], "infinity", "Infinity is the last record");
+    });
+
     /* ======================================================================
        C. ROUND GENERATION
        ====================================================================== */
@@ -204,7 +228,9 @@
     function norm(text) { return String(text).toLowerCase().trim(); }
 
     function checkRoundShape(round, level) {
-      var config = OWG.game.LEVELS[level];
+      // Accepts a level number OR a full round config (e.g. OWG.game.INFINITY).
+      var config = (level !== null && typeof level === "object")
+        ? level : OWG.game.LEVELS[level];
       assertEqual(round.words.length, config.wordsPerRound, "Round word count for level " + level);
 
       // No duplicates inside a round.
@@ -259,6 +285,22 @@
         assertEqual(seenCount, OWG.game.LEVELS[level].wordsPerRound,
           "Odd word must appear in every possible position across 400 rounds");
       });
+    });
+
+    test("C7 — Infinity Mode generates 400 valid nine-word rounds", function () {
+      var positions = {};
+      var lastMain = null;
+      for (var i = 0; i < 400; i++) {
+        var round = OWG.game.generateInfinityRound(lastMain);
+        checkRoundShape(round, OWG.game.INFINITY);
+        positions[round.oddIndex] = true;
+        // A round must not repeat the previous round's main category.
+        assert(round.mainCategory.id !== lastMain, "Main category repeated in consecutive rounds");
+        lastMain = round.mainCategory.id;
+      }
+      // The odd word must be able to appear in ANY position.
+      assertEqual(Object.keys(positions).length, 9,
+        "Odd word must appear in every possible position across 400 rounds");
     });
 
     test("C4 — categories that are too small are never chosen as the main category", function () {
@@ -394,6 +436,44 @@
     /* ======================================================================
        E. STATISTICS & PROGRESSION
        ====================================================================== */
+    test("D9 — Infinity results save in their own slot and never touch progress", function () {
+      resetStorage();
+      assertEqual(OWG.storage.getInfinity(), null, "no Infinity run yet");
+
+      var stored = OWG.storage.recordInfinity({
+        correct: 21, wrong: 3, rounds: 24, timeStayed: 347, endedAt: 1712345678900
+      });
+      assert(stored, "Infinity result stored");
+      assertEqual(OWG.storage.getInfinity().correct, 21, "correct answers kept");
+      assertEqual(OWG.storage.getInfinity().timeStayed, 347, "time stayed kept (seconds)");
+      assertEqual(OWG.storage.getInfinity().plays, 1, "first play counted");
+
+      // A second run replaces the latest result and bumps the play counter.
+      OWG.storage.recordInfinity({
+        correct: 9, wrong: 3, rounds: 12, timeStayed: 88, endedAt: Date.now()
+      });
+      assertEqual(OWG.storage.getInfinity().correct, 9, "latest run wins");
+      assertEqual(OWG.storage.getInfinity().plays, 2, "second play counted");
+
+      // Progress, attempts and lifetime totals stay untouched.
+      assertEqual(OWG.storage.getCompletedLevels().length, 0, "no level completed by Infinity");
+      assertEqual(OWG.storage.getAttempts().length, 0, "no level attempt recorded");
+      assertEqual(OWG.storage.getLifetimeTotals().correct, 0, "lifetime totals untouched");
+      assertEqual(OWG.storage.getAll().seq, 0, "attempt sequence untouched");
+
+      // Corrupt Infinity data is discarded instead of crashing.
+      window.localStorage.setItem(OWG.storage.STORAGE_KEY, JSON.stringify({
+        username: "X", completedLevels: [], seq: 0, attempts: [],
+        infinity: { correct: "bad", wrong: 3, timeStayed: 10 }
+      }));
+      assertEqual(OWG.storage.getInfinity(), null, "corrupt Infinity record dropped");
+      // ...and a normal save without the field loads fine too.
+      resetStorage();
+      seed([makeAttempt(1, "win", 13, 0, 1)], [1], "NoInfinity");
+      assertEqual(OWG.storage.getInfinity(), null, "old saves without infinity load safely");
+      assertEqual(OWG.storage.getAttempts().length, 1, "old attempts kept");
+    });
+
     test("E1 — fresh player: next level is 1, only Level 1 unlocked", function () {
       resetStorage();
       assertEqual(OWG.statistics.nextLevel(), 1, "next level");
@@ -476,6 +556,31 @@
       assertEqual(OWG.statistics.levelStatus(6), "locked", "Level 6 still locked");
       assertEqual(OWG.statistics.levelsCompleted(), 3, "old progress kept");
       assertEqual(OWG.storage.getAttempts().length, 3, "old attempts kept");
+    });
+
+    test("E6 — Infinity unlocks only after Level 6 and never changes the flow", function () {
+      resetStorage();
+
+      // Locked for a fresh player and for players mid-way through.
+      seed([], [], "Fresh");
+      assertEqual(OWG.statistics.isInfinityUnlocked(), false, "locked for a fresh player");
+      seed([makeAttempt(1, "win", 13, 0, 1)], [1], "OneWin");
+      assertEqual(OWG.statistics.isInfinityUnlocked(), false, "locked after Level 1");
+      seed([makeAttempt(5, "win", 9, 0, 5)], [1, 2, 3, 4, 5], "Almost");
+      assertEqual(OWG.statistics.isInfinityUnlocked(), false, "locked before Level 6");
+
+      // Completed Level 6 unlocks it...
+      seed([makeAttempt(6, "win", 5, 0, 6)], [1, 2, 3, 4, 5, 6], "Done");
+      assertEqual(OWG.statistics.isInfinityUnlocked(), true, "unlocked after Level 6");
+
+      // ...without changing the regular six-level completion flow.
+      assertEqual(OWG.statistics.nextLevel(), null, "no next level after Level 6");
+      assertEqual(OWG.statistics.levelsCompleted(), 6, "progress still x / 6");
+      assertEqual(OWG.statistics.ALL_LEVELS.length, 6, "ALL_LEVELS still six entries");
+      assert(OWG.statistics.ALL_LEVELS.indexOf("infinity") === -1, "Infinity is not a level");
+      var progress = OWG.statistics.homeProgress();
+      assertEqual(progress.totalLevels, 6, "home still shows x / 6");
+      assertEqual(progress.nextLevelText, "All levels completed!", "home completion message kept");
     });
 
     /* ======================================================================
@@ -709,6 +814,78 @@
       } finally { restoreTiming(); }
     });
 
+    test("F10 — Infinity counts up and only a third wrong answer ends it", async function () {
+      resetStorage();
+      shortenTiming();
+      var fakeTime = realNow();
+      try {
+        OWG.game.setNow(function () { return fakeTime; });
+        var seen = { ends: [], ticks: [] };
+        OWG.game.startInfinity({
+          onStart: function () {},
+          onTick: function (s) { seen.ticks.push(s); },
+          onRound: function () {},
+          onAnswer: function () {},
+          onEnd: function (result) {
+            seen.ends.push(result);
+            // Mirror exactly what app.js does when an Infinity run ends.
+            OWG.storage.recordInfinity({
+              correct: result.correct,
+              wrong: result.wrong,
+              rounds: result.rounds,
+              timeStayed: result.timeStayed,
+              endedAt: Date.now()
+            });
+          }
+        });
+
+        var snap = OWG.game.snapshot();
+        assertEqual(snap.level, "infinity", "level key is infinity");
+        assertEqual(snap.infinity, true, "infinity flag set");
+        assertEqual(snap.words.length, 9, "nine words per round");
+        assertEqual(snap.remaining, 0, "clock starts at 00:00");
+        assertEqual(seen.ticks[0], 0, "first tick reports zero");
+        assertEqual(seen.ends.length, 0, "nothing ended yet");
+
+        // The clock counts UP — a huge passage of time never ends the mode.
+        fakeTime += 120000; // two minutes pass
+        OWG.game.checkTimer();
+        snap = OWG.game.snapshot();
+        assertEqual(snap.remaining, 120, "timer counted up to 02:00");
+        assertEqual(seen.ends.length, 0, "no time limit in Infinity Mode");
+
+        // Two wrong answers are survivable.
+        var r1 = OWG.game.submitAnswer(wrongIndex());
+        assert(r1 && !r1.isCorrect, "first wrong accepted");
+        assertEqual(seen.ends.length, 0, "still running after one wrong");
+        await sleep(15);
+        var r2 = OWG.game.submitAnswer(wrongIndex());
+        assert(r2 && !r2.isCorrect, "second wrong accepted");
+        assertEqual(seen.ends.length, 0, "still running after two wrong");
+        await sleep(15);
+
+        // The THIRD wrong answer ends the run, exactly once.
+        var r3 = OWG.game.submitAnswer(wrongIndex());
+        assert(r3 && !r3.isCorrect, "third wrong accepted");
+        await sleep(25);
+        assertEqual(seen.ends.length, 1, "run ended once");
+        assertEqual(seen.ends[0].reason, "wrong3", "ended by the third wrong");
+        assertEqual(seen.ends[0].infinity, true, "result flagged as Infinity");
+        assertEqual(seen.ends[0].wrong, 3, "three wrong counted");
+        assertEqual(seen.ends[0].outcome, "loss", "outcome");
+        assertEqual(seen.ends[0].timeStayed, seen.ends[0].timeTaken, "time stayed recorded");
+        assert(seen.ends[0].timeStayed >= 120, "stayed at least the two minutes passed");
+
+        // Saved in its own slot; the six-level flow is untouched.
+        assert(OWG.storage.getInfinity() !== null, "Infinity result saved");
+        assertEqual(OWG.storage.getAttempts().length, 0, "no level attempt recorded");
+        assertEqual(OWG.storage.getCompletedLevels().length, 0, "no level unlocked");
+
+        // Taps after the end are ignored.
+        assertEqual(OWG.game.submitAnswer(0), null, "ended run ignores taps");
+      } finally { restoreTiming(); }
+    });
+
     /* ======================================================================
        G. SCREENS & NAVIGATION (real DOM)
        ====================================================================== */
@@ -840,6 +1017,8 @@
       assertEqual(document.getElementById("total-wrong").textContent, "4", "lifetime wrong 1 + 3");
       assertEqual(document.getElementById("levels-completed-count").textContent, "1 / 6", "levels completed");
       assert(document.querySelector('[data-action="stats-prev"]').disabled, "left arrow disabled on Level 1");
+      assert(document.getElementById("app").textContent.indexOf("Time Taken") !== -1,
+        "levels keep the Time Taken label");
 
       document.querySelector('[data-action="stats-next"]').click();
       assert(document.getElementById("app").textContent.indexOf("Level 2") !== -1, "arrow moved to Level 2");
@@ -852,14 +1031,33 @@
       assert(!document.querySelector('[data-action="stats-next"]').disabled,
         "right arrow still enabled on Level 3");
 
-      // Walk on to the last record: only there does the right arrow disable.
+      // Walk on to the Level 6 record: records now run L1..6 + Infinity.
       for (var i = 0; i < 3; i++) document.querySelector('[data-action="stats-next"]').click();
       assert(document.getElementById("app").textContent.indexOf("Level 6") !== -1,
-        "arrow reached the last record (Level 6)");
+        "arrow reached the Level 6 record");
+      assert(!document.querySelector('[data-action="stats-next"]').disabled,
+        "right arrow still enabled on Level 6 (the Infinity record follows)");
+      assert(document.getElementById("app").textContent.indexOf("No finished attempt yet") !== -1,
+        "Level 6 has no attempt yet (empty state kept)");
+
+      // The final stop is the Infinity record with its own label.
+      seedInfinity({ plays: 1, correct: 21, wrong: 3, rounds: 24,
+        timeStayed: 347, endedAt: Date.now() });
+      OWG.navigation.goStatistics(); // reload with the Infinity record present
+      for (var j = 0; j < 6; j++) document.querySelector('[data-action="stats-next"]').click();
+      var infinityText = document.getElementById("app").textContent;
+      assert(infinityText.indexOf("Infinity Record") !== -1,
+        "arrow reached the Infinity record");
+      assert(infinityText.indexOf("Time stayed") !== -1,
+        "Infinity record shows Time stayed");
+      assert(infinityText.indexOf("Time Taken") === -1,
+        "no Time Taken label on the Infinity record");
+      assert(infinityText.indexOf("5 min 47 s") !== -1,
+        "347 seconds formatted as 5 min 47 s");
       assert(document.querySelector('[data-action="stats-next"]').disabled,
-        "right arrow disabled on Level 6");
+        "right arrow disabled on the Infinity record");
       assert(!document.querySelector('[data-action="stats-prev"]').disabled,
-        "left arrow enabled on Level 6");
+        "left arrow enabled on the Infinity record");
     });
 
     test("G9 — changing the username on Statistics keeps every statistic", function () {
@@ -885,12 +1083,16 @@
       OWG.navigation.goChooseLevel();
       assertEqual(currentScreen(), "chooseLevel", "choose level screen");
       var cards = document.querySelectorAll(".level-card");
-      assertEqual(cards.length, 6, "six level cards");
-      for (var i = 1; i < cards.length; i++) {
+      assertEqual(cards.length, 7, "six level cards + one Infinity card");
+      for (var i = 1; i < 6; i++) {
         assertEqual(cards[i].disabled, true, "Level " + (i + 1) + " locked for a fresh player");
       }
+      // The Infinity card is present but locked until Level 6 is completed.
+      assert(cards[6].textContent.indexOf("Infinity") !== -1, "Infinity card labelled");
+      assertEqual(cards[6].disabled, true, "Infinity locked for a fresh player");
       assertEqual(OWG.navigation.startLevel(2), false, "locked level refuses to start");
       assertEqual(OWG.navigation.startLevel(6), false, "locked final level refuses to start");
+      assertEqual(OWG.navigation.startInfinity(), false, "locked Infinity refuses to start");
       assertEqual(currentScreen(), "chooseLevel", "screen unchanged");
       assertEqual(cards[0].disabled, false, "Level 1 available");
     });
@@ -1007,6 +1209,119 @@
       OWG.navigation.go("levelComplete", { level: 6, result: makeAttempt(6, "win", 5, 0, 6) });
       document.querySelector('[data-action="continue"]').click();
       assertEqual(currentScreen(), "allComplete", "Level 6 finish opens All Levels Completed");
+    });
+
+    test("G16 — Infinity plays from Choose Level and saves its result", async function () {
+      resetStorage();
+      shortenTiming();
+      try {
+        seed([makeAttempt(6, "win", 5, 0, 6)], [1, 2, 3, 4, 5, 6], "Veteran");
+        OWG.navigation.startApp();
+        OWG.navigation.goChooseLevel();
+
+        var cards = document.querySelectorAll(".level-card");
+        assertEqual(cards.length, 7, "six levels + Infinity card");
+        assertEqual(cards[6].disabled, false, "Infinity ready after Level 6");
+        assert(cards[6].textContent.indexOf("Ready") !== -1, "Infinity badge shows Ready");
+
+        cards[6].click();
+        assertEqual(currentScreen(), "gameplay", "Infinity starts from the card");
+        assertEqual(document.querySelectorAll("#word-grid .word-tile").length, 9, "nine tiles");
+        assertEqual(document.getElementById("timer-text").textContent, "00:00",
+          "count-up clock starts at 00:00");
+        var hud = document.querySelector(".hud-row").textContent;
+        assert(hud.indexOf("Infinity") !== -1, "HUD chip says Infinity");
+        assert(hud.indexOf("9 Words") !== -1, "HUD shows the nine-word rounds");
+        assert(document.querySelector(".timer-track") === null,
+          "no countdown track in Infinity Mode");
+
+        function tapWrong() {
+          var snap = OWG.game.snapshot();
+          for (var i = 0; i < snap.words.length; i++) {
+            if (i !== snap.oddIndex) {
+              document.querySelector('#word-grid .word-tile[data-word-index="' + i + '"]').click();
+              return;
+            }
+          }
+        }
+        tapWrong();
+        await sleep(20);
+        tapWrong();
+        await sleep(20);
+        tapWrong();
+        await sleep(30);
+
+        assertEqual(currentScreen(), "threeWrong", "third wrong ends the mode");
+        var text = document.getElementById("app").textContent;
+        assert(text.indexOf("Time stayed") !== -1, "end screen shows Time stayed");
+        assert(text.indexOf("3 wrong answers") !== -1, "loss message kept");
+        assert(text.indexOf("Retry") !== -1, "Retry button offered");
+
+        var infinity = OWG.storage.getInfinity();
+        assert(infinity !== null, "Infinity result saved");
+        assertEqual(infinity.wrong, 3, "three wrong saved");
+        assertEqual(OWG.storage.getAttempts().length, 1, "only the seeded level attempt exists");
+        assertEqual(OWG.storage.getCompletedLevels().length, 6, "progress untouched");
+
+        // The regular six-level flow still ends at All Levels Completed.
+        OWG.navigation.continueFromComplete(6);
+        assertEqual(currentScreen(), "allComplete",
+          "All Complete still follows Level 6 — Infinity never blocks it");
+        OWG.game.stop();
+      } finally { restoreTiming(); }
+    });
+
+    test("G17 — Statistics shows Time stayed for Infinity, Time Taken for levels", function () {
+      resetStorage();
+      seed([
+        makeAttempt(1, "win", 13, 1, 1),
+        makeAttempt(2, "win", 9, 1, 2)
+      ], [1, 2], "StatKid");
+      seedInfinity({ plays: 3, correct: 40, wrong: 3, rounds: 43,
+        timeStayed: 601, endedAt: Date.now() });
+      OWG.navigation.startApp();
+      OWG.navigation.goStatistics();
+
+      // Level records keep the "Time Taken" label...
+      var text = document.getElementById("app").textContent;
+      assert(text.indexOf("Level 1 Record") !== -1, "starts on the Level 1 record");
+      assert(text.indexOf("Time Taken") !== -1, "levels show Time Taken");
+      assertEqual(document.getElementById("levels-completed-count").textContent, "2 / 6",
+        "levels completed still x / 6");
+
+      // ...and the last stop is the Infinity record with "Time stayed".
+      var guard = 0;
+      while (guard < 10) {
+        var btn = document.querySelector('[data-action="stats-next"]');
+        if (!btn || btn.disabled) break;
+        btn.click(); // re-queried every time: each click rebuilds the arrows
+        guard++;
+      }
+      text = document.getElementById("app").textContent;
+      assert(text.indexOf("Infinity Record") !== -1, "Infinity record reached");
+      assert(text.indexOf("Time stayed") !== -1, "Infinity shows Time stayed");
+      assert(text.indexOf("Time Taken") === -1, "no Time Taken on the Infinity record");
+      assert(text.indexOf("10 min 1 s") !== -1, "601 seconds formatted as 10 min 1 s");
+      assert(text.indexOf("No Infinity Mode run yet") === -1, "stored record displayed");
+    });
+
+    test("G18 — the Start Page explains what is saved and why", function () {
+      resetStorage();
+      OWG.navigation.startApp();
+      var notice = document.getElementById("privacy-notice");
+      assert(notice !== null, "privacy notice present on the Start Page");
+      var text = notice.textContent;
+      assert(text.indexOf("username") !== -1, "mentions the username");
+      assert(text.indexOf("local storage") !== -1, "says data is stored locally");
+      assert(text.indexOf("Nothing is sent to a server") !== -1, "says nothing is uploaded");
+      assert(text.indexOf("progress") !== -1, "explains why the data is kept");
+      assert(text.indexOf("Infinity") !== -1, "mentions the Infinity Mode result");
+
+      // The Statistics page repeats a short version where the data is shown.
+      seed([makeAttempt(1, "win", 13, 0, 1)], [1], "PrivacyKid");
+      OWG.navigation.goStatistics();
+      assert(document.getElementById("app").textContent.indexOf("never uploaded") !== -1,
+        "statistics repeats the local-only notice");
     });
 
     /* ======================================================================
