@@ -25,3 +25,4 @@ window.OWG_SUPABASE = {
 sb_publishable_2OoXEDjU5s4xYwAQpFlGNw_5Ti360Tk
   anonKey: ""
 };
+
