@@ -10,12 +10,14 @@
    IMPORTANT — tests/test-runner.html asserts these exact element ids and
    data-action names, so do not rename them:
      #username-form #username-input #username-error #save-username-btn
-     #privacy-notice #word-grid .word-tile[data-word-index] #timer-text
+     #privacy-notice #sync-optin #sync-optin-text #sync-status
+      #word-grid .word-tile[data-word-index] #timer-text
      #correct-count #wrong-count #feedback #total-correct #total-wrong
      #levels-completed-count #change-username-form #change-username-input
      actions: play statistics go-home stats-prev stats-next change-username
               cancel-username-change retry continue all-yes all-no
               choose-level choose-infinity choose-home home2-play home2-back
+               sync-agree sync-decline toggle-share
    The Statistics carousel has one record per level plus an Infinity Mode
    record (shown as "Infinity Record" with a "Time stayed" row).
    ========================================================================== */
@@ -29,6 +31,10 @@
   /* Which record the Statistics arrows are showing — an entry of
      OWG.statistics.ALL_RECORDS (0..5 = Level 1..6, 6 = Infinity Mode). */
   var statsIndex = 0;
+
+  /* One-shot message about the sharing toggle (opt-in / stop sharing),
+     shown on the Start page and the Statistics page until the next action. */
+  var syncMessage = "";
 
   /* ---------------------------------------------------------------- utils */
 
@@ -100,6 +106,78 @@
     );
   }
 
+  /* ------------------------------------------------- sharing opt-in card */
+
+  /**
+   * The EXPLICIT opt-in card on the Start page. Explains WHAT is shared
+   * (username + all statistics), WHY (so the creator can improve the game),
+   * WHO can see it (only the creator, via a password-protected page) and
+   * HOW to stop sharing / request deletion. Nothing is ever sent before the
+   * player presses "Yes" — OWG.sync guards every single request.
+   */
+  function syncOptinHtml() {
+    var on = OWG.sync.isOptedIn();
+    var configured = OWG.sync.isConfigured();
+
+    var actions;
+    if (on) {
+      actions =
+        '<div class="button-row">' +
+        '<button type="button" class="btn" data-action="statistics">' +
+        ICON.chart + " Manage sharing in Statistics</button>" +
+        "</div>";
+    } else if (!configured) {
+      actions =
+        '<div class="button-row">' +
+        '<button type="button" class="btn" disabled>Yes, share my results</button>' +
+        '<button type="button" class="btn btn--ghost btn--small" data-action="sync-decline">' +
+        "No, keep it on this device</button>" +
+        "</div>";
+    } else {
+      actions =
+        '<div class="button-row">' +
+        '<button type="button" class="btn btn--primary btn--small" data-action="sync-agree">' +
+        "Yes, share my results</button>" +
+        '<button type="button" class="btn btn--ghost btn--small" data-action="sync-decline">' +
+        "No, keep it on this device</button>" +
+        "</div>";
+    }
+
+    var status = syncMessage;
+    if (!status) {
+      if (on) {
+        status = "Sharing is ON — your statistics are uploaded after each finished run.";
+      } else if (!configured) {
+        status = "Sharing is not set up in this copy of the game yet — nothing can be sent.";
+      } else {
+        status = "Sharing is OFF — nothing ever leaves this device unless you agree.";
+      }
+    }
+
+    return (
+      '<section id="sync-optin" class="panel panel--sync">' +
+      '<h2 class="panel-title">Share your results? <span class="sync-tag">Optional</span></h2>' +
+      '<p id="sync-optin-text" class="sync-copy">' +
+      "<strong>Only if you agree.</strong> By default everything stays on " +
+      "this device. If you press <em>Yes</em>, your <strong>username and " +
+      "game statistics</strong> (finished levels, every score and your " +
+      "Infinity Mode result) are sent to <strong>Supabase</strong>, the " +
+      "database service this game uses, so the <strong>creator</strong> can " +
+      "see how the game is played and make it better. <strong>Only the " +
+      "creator can view them</strong>, through a password-protected admin " +
+      "page — other players can never see your data. You can <strong>stop " +
+      "sharing at any time</strong> from the Statistics page, which also " +
+      "<strong>deletes your record</strong> from Supabase; to ask for " +
+      "deletion from another device, contact the creator through the " +
+      "game's GitHub repository (see the README). Nothing is sent until " +
+      "you agree." +
+      "</p>" +
+      actions +
+      '<p id="sync-status" class="sync-status" role="status">' + esc(status) + "</p>" +
+      "</section>"
+    );
+  }
+
   /* ---------------------------------------------------------- start page */
 
   function renderStart() {
@@ -116,16 +194,19 @@
       "Save</button>" +
       "</form>" +
       /* Privacy notice: tells the player exactly what is stored and why.
-         Everything stays in THIS browser — nothing is uploaded anywhere. */
+         Local by default; sharing only ever happens with the explicit
+         opt-in card directly below it. */
       '<p id="privacy-notice" class="privacy-note">' +
-      "<strong>Your data stays with you.</strong> " +
+      "<strong>Your data stays with you by default.</strong> " +
       "This game saves your username, your finished levels and your " +
       "statistics (including your Infinity Mode result) only in this " +
       "browser's local storage on this device, so your progress is still " +
-      "there next time you play. Nothing is sent to a server and no " +
-      "account is created. Clearing your browser data — or playing in " +
-      "another browser — starts you fresh." +
+      "there next time you play. By itself the game never uploads " +
+      "anything and creates no account — nothing is sent to a server " +
+      "unless you choose to share your results below. Clearing your " +
+      "browser data — or playing in another browser — starts you fresh." +
       "</p>" +
+      syncOptinHtml() +
       "</div>";
   }
 
@@ -178,6 +259,7 @@
     var record = OWG.statistics.ALL_RECORDS[statsIndex] || 1;
     var isInfinity = record === "infinity";
     var attempt = OWG.statistics.latestRecord(record);
+    var sharing = OWG.sync.isOptedIn();
 
     var recordHtml;
     if (attempt) {
@@ -206,7 +288,17 @@
       '<p class="record-title">' + (isInfinity ? "Infinity" : "Level " + record) +
       ' Record <span aria-hidden="true">&raquo;</span></p>' +
       recordHtml +
-      '<p class="privacy-mini">Saved only in this browser on this device — never uploaded.</p>' +
+      '<div class="share-box">' +
+      '<p class="privacy-mini">' + (sharing
+        ? "Sharing is ON — your username and statistics are sent to Supabase for the creator only."
+        : "Saved only in this browser on this device — never uploaded.") + "</p>" +
+      '<button type="button" class="btn btn--ghost btn--small" data-action="toggle-share">' +
+      (sharing ? "Stop sharing &amp; delete my data" : "Share my results (optional)") +
+      "</button>" +
+      (syncMessage
+        ? '<p id="sync-status" class="sync-status" role="status">' + esc(syncMessage) + "</p>"
+        : "") +
+      "</div>" +
       "</div>" +
       '<div class="stats-arrows">' +
       '<button type="button" class="arrow-btn" data-action="stats-prev" aria-label="Previous record"' +
@@ -313,6 +405,7 @@
         timeStayed: result.timeStayed,
         endedAt: Date.now()
       });
+      OWG.sync.push(); /* no-op unless the player opted in */
       OWG.navigation.afterInfinityEnd(result);
       return;
     }
@@ -327,6 +420,7 @@
       timeTaken: result.timeTaken,
       endedAt: Date.now()
     });
+    OWG.sync.push(); /* no-op unless the player opted in */
     OWG.navigation.afterLevelEnd(result);
   }
 
@@ -691,6 +785,50 @@
       case "home2-back":
         OWG.navigation.goHome();
         break;
+
+      /* --- Supabase sharing (explicit opt-in, see supabase-sync.js) --- */
+
+      case "sync-agree": {
+        var agreeStatus = document.getElementById("sync-status");
+        if (agreeStatus) agreeStatus.textContent = "Connecting…";
+        OWG.sync.agree().then(function (res) {
+          syncMessage = res.ok
+            ? (res.pushed
+                ? "Sharing is ON — your statistics are sent to the creator after each finished run."
+                : "Sharing is ON, but the first upload failed: " + res.error +
+                  " It will retry after your next finished run.")
+            : res.error;
+          if (OWG.navigation.current.screen === "start") render("start");
+        });
+        break;
+      }
+
+      case "sync-decline":
+        OWG.sync.decline().then(function () {
+          syncMessage = "Sharing stays OFF — nothing leaves this device.";
+          if (OWG.navigation.current.screen === "start") render("start");
+        });
+        break;
+
+      case "toggle-share":
+        if (OWG.sync.isOptedIn()) {
+          OWG.sync.stopSharing().then(function (res) {
+            syncMessage = res.ok
+              ? "Sharing stopped and your record was deleted from Supabase."
+              : res.error;
+            render("statistics", { keepIndex: true });
+          });
+        } else {
+          OWG.sync.agree().then(function (res) {
+            syncMessage = res.ok
+              ? (res.pushed
+                  ? "Sharing is ON — your statistics are sent to the creator after each finished run."
+                  : "Sharing is ON, but the first upload failed: " + res.error)
+              : res.error;
+            render("statistics", { keepIndex: true });
+          });
+        }
+        break;
     }
   });
 
@@ -711,6 +849,7 @@
       var error = document.getElementById("username-error");
       var result = OWG.storage.setUsername(input ? input.value : "");
       if (result.ok) {
+        OWG.sync.push(); /* re-upload the new name if sharing is on */
         OWG.navigation.go("home");
       } else if (error) {
         error.textContent = result.error;
@@ -723,6 +862,7 @@
       var cResult = OWG.storage.setUsername(cInput ? cInput.value : "");
       if (cResult.ok) {
         // Progress and statistics are untouched: only the name changes.
+        OWG.sync.push(); /* re-upload the new name if sharing is on */
         render("statistics", { keepIndex: true });
       } else if (cError) {
         cError.textContent = cResult.error;
