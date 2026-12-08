@@ -20,9 +20,9 @@
    admin page shows its setup notice — nothing is sent anywhere.
    ========================================================================== */
 window.OWG_SUPABASE = {
- https://iolhsijkxyoghnmdnnuh.supabase.co
-  url: "",
-sb_publishable_2OoXEDjU5s4xYwAQpFlGNw_5Ti360Tk
-  anonKey: ""
+ 
+  url: "https://iolhsijkxyoghnmdnnuh.supabase.co",
+
+  anonKey: "sb_publishable_2OoXEDjU5s4xYwAQpFlGNw_5Ti360Tk"
 };
 
