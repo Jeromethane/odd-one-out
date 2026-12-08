@@ -10,12 +10,14 @@
    IMPORTANT — tests/test-runner.html asserts these exact element ids and
    data-action names, so do not rename them:
      #username-form #username-input #username-error #save-username-btn
-     #word-grid .word-tile[data-word-index] #timer-text #correct-count
-     #wrong-count #feedback #total-correct #total-wrong
+     #privacy-notice #word-grid .word-tile[data-word-index] #timer-text
+     #correct-count #wrong-count #feedback #total-correct #total-wrong
      #levels-completed-count #change-username-form #change-username-input
      actions: play statistics go-home stats-prev stats-next change-username
               cancel-username-change retry continue all-yes all-no
-              choose-level choose-home home2-play home2-back
+              choose-level choose-infinity choose-home home2-play home2-back
+   The Statistics carousel has one record per level plus an Infinity Mode
+   record (shown as "Infinity Record" with a "Time stayed" row).
    ========================================================================== */
 (function () {
   "use strict";
@@ -24,8 +26,8 @@
 
   var app = document.getElementById("app");
 
-  /* Which level's record the Statistics arrows are showing
-     (0..5 = Level 1..Level 6, derived from OWG.statistics.ALL_LEVELS). */
+  /* Which record the Statistics arrows are showing — an entry of
+     OWG.statistics.ALL_RECORDS (0..5 = Level 1..6, 6 = Infinity Mode). */
   var statsIndex = 0;
 
   /* ---------------------------------------------------------------- utils */
@@ -113,6 +115,17 @@
       '<button id="save-username-btn" class="btn btn--primary btn--save" type="submit" disabled>' +
       "Save</button>" +
       "</form>" +
+      /* Privacy notice: tells the player exactly what is stored and why.
+         Everything stays in THIS browser — nothing is uploaded anywhere. */
+      '<p id="privacy-notice" class="privacy-note">' +
+      "<strong>Your data stays with you.</strong> " +
+      "This game saves your username, your finished levels and your " +
+      "statistics (including your Infinity Mode result) only in this " +
+      "browser's local storage on this device, so your progress is still " +
+      "there next time you play. Nothing is sent to a server and no " +
+      "account is created. Clearing your browser data — or playing in " +
+      "another browser — starts you fresh." +
+      "</p>" +
       "</div>";
   }
 
@@ -162,17 +175,22 @@
 
     var totals = OWG.statistics.lifetimeTotals();
     var completed = OWG.statistics.levelsCompleted();
-    var level = statsIndex + 1;
-    var attempt = OWG.statistics.latestAttempt(level);
+    var record = OWG.statistics.ALL_RECORDS[statsIndex] || 1;
+    var isInfinity = record === "infinity";
+    var attempt = OWG.statistics.latestRecord(record);
 
     var recordHtml;
     if (attempt) {
       recordHtml =
         kvRow("Correct Answers", ICON.check, esc(attempt.correct)) +
         kvRow("Wrong Answers", ICON.cross, esc(attempt.wrong)) +
-        kvRow("Time Taken", ICON.stopwatch, esc(OWG.statistics.formatDuration(attempt.timeTaken)));
+        (isInfinity
+          // Infinity Mode has no "time taken": it shows how long the player stayed.
+          ? kvRow("Time stayed", ICON.stopwatch, esc(OWG.statistics.formatDuration(attempt.timeStayed)))
+          : kvRow("Time Taken", ICON.stopwatch, esc(OWG.statistics.formatDuration(attempt.timeTaken))));
     } else {
-      recordHtml = '<p class="empty-state">No finished attempt yet</p>';
+      recordHtml = '<p class="empty-state">' +
+        (isInfinity ? "No Infinity Mode run yet" : "No finished attempt yet") + "</p>";
     }
 
     app.innerHTML =
@@ -185,14 +203,16 @@
         completed + " / " + OWG.statistics.ALL_LEVELS.length + "</span>") +
       kvRow("Correct Answers", ICON.check, '<span id="total-correct">' + totals.correct + "</span>") +
       kvRow("Wrong Answers", ICON.cross, '<span id="total-wrong">' + totals.wrong + "</span>") +
-      '<p class="record-title">Level ' + level + ' Record <span aria-hidden="true">&raquo;</span></p>' +
+      '<p class="record-title">' + (isInfinity ? "Infinity" : "Level " + record) +
+      ' Record <span aria-hidden="true">&raquo;</span></p>' +
       recordHtml +
+      '<p class="privacy-mini">Saved only in this browser on this device — never uploaded.</p>' +
       "</div>" +
       '<div class="stats-arrows">' +
-      '<button type="button" class="arrow-btn" data-action="stats-prev" aria-label="Previous level record"' +
+      '<button type="button" class="arrow-btn" data-action="stats-prev" aria-label="Previous record"' +
       (statsIndex === 0 ? " disabled" : "") + ">" + ICON.chevronLeft + "</button>" +
-      '<button type="button" class="arrow-btn" data-action="stats-next" aria-label="Next level record"' +
-      (statsIndex === OWG.statistics.ALL_LEVELS.length - 1 ? " disabled" : "") + ">" + ICON.chevronRight + "</button>" +
+      '<button type="button" class="arrow-btn" data-action="stats-next" aria-label="Next record"' +
+      (statsIndex === OWG.statistics.ALL_RECORDS.length - 1 ? " disabled" : "") + ">" + ICON.chevronRight + "</button>" +
       "</div>" +
       '<div class="button-row">' +
       '<button type="button" class="btn btn--ghost btn--small" data-action="change-username">' +
@@ -254,7 +274,10 @@
     if (text) text.textContent = clock(seconds);
 
     var snapshot = OWG.game.snapshot();
-    var total = snapshot ? OWG.game.LEVELS[snapshot.level].seconds : 1;
+    // Infinity Mode counts UP: there is no total, no track and no "low" state.
+    if (!snapshot || snapshot.infinity) return;
+
+    var total = OWG.game.LEVELS[snapshot.level].seconds;
 
     var chip = document.querySelector(".hud-timer");
     if (chip) chip.classList.toggle("is-low", seconds <= 15);
@@ -280,6 +303,19 @@
   }
 
   function onEnd(result) {
+    if (result.infinity) {
+      // Infinity Mode: save the run in its OWN slot (not an attempt), so it
+      // never touches completedLevels, lifetime totals or the unlock chain.
+      OWG.storage.recordInfinity({
+        correct: result.correct,
+        wrong: result.wrong,
+        rounds: result.rounds,
+        timeStayed: result.timeStayed,
+        endedAt: Date.now()
+      });
+      OWG.navigation.afterInfinityEnd(result);
+      return;
+    }
     // Record the finished attempt exactly once (game.js guards the ending).
     OWG.storage.recordAttempt({
       level: result.level,
@@ -295,8 +331,11 @@
   }
 
   function renderGameplay(data) {
-    var level = (data && data.level) || OWG.statistics.nextLevel() || 1;
-    var config = OWG.game.LEVELS[level];
+    // Infinity Mode reuses this screen: same 9-word grid as Level 6, but the
+    // chip says "Infinity" and the clock counts UP from 00:00.
+    var infinity = !!(data && data.infinity);
+    var level = infinity ? 6 : ((data && data.level) || OWG.statistics.nextLevel() || 1);
+    var config = infinity ? OWG.game.INFINITY : OWG.game.LEVELS[level];
 
     app.innerHTML =
       '<div class="screen screen--game" data-screen="gameplay">' +
@@ -305,14 +344,15 @@
       '<h1 class="game-title">Odd One Out</h1>' +
       "</div>" +
       '<div class="hud-row">' +
-      '<span class="hud-chip">Level ' + level + "</span>" +
+      '<span class="hud-chip">' + (infinity ? "Infinity" : "Level " + level) + "</span>" +
       '<span class="hud-chip hud-timer">' + ICON.stopwatch +
-      ' <span id="timer-text">' + clock(config.seconds) + "</span></span>" +
+      ' <span id="timer-text">' + clock(infinity ? 0 : config.seconds) + "</span></span>" +
       '<span class="hud-chip">' + config.wordsPerRound + " Words</span>" +
       '<span class="hud-chip"><span class="score-good">&#10003; <b id="correct-count">0</b></span> ' +
       '<span class="score-bad">&#10007; <b id="wrong-count">0</b></span></span>' +
       "</div>" +
-      '<div class="timer-track"><span class="timer-fill"></span></div>' +
+      // The countdown track only makes sense for levels (omitted in Infinity Mode).
+      (infinity ? "" : '<div class="timer-track"><span class="timer-fill"></span></div>') +
       '<h2 class="round-title">Find the word that <strong>doesn\'t belong</strong></h2>' +
       '<div id="word-grid" class="word-grid word-grid--level' + level + '" role="group" ' +
       'aria-label="Word choices"></div>' +
@@ -320,13 +360,16 @@
       '<p class="tap-hint">Tap the odd one</p>' +
       "</div>";
 
-    OWG.game.start(level, {
+    var callbacks = {
       onStart: paintRound,
       onTick: onTick,
       onRound: paintRound,
       onAnswer: onAnswer,
       onEnd: onEnd
-    });
+    };
+
+    if (infinity) OWG.game.startInfinity(callbacks);
+    else OWG.game.start(level, callbacks);
   }
 
   /* ------------------------------------------------------ result screens */
@@ -340,9 +383,9 @@
     );
   }
 
-  function timeChip(seconds) {
+  function timeChip(seconds, label) {
     return (
-      '<p class="inline-chip">In <span class="chip chip--timer">' +
+      '<p class="inline-chip">' + (label || "In") + ' <span class="chip chip--timer">' +
       ICON.stopwatch + " " + clock(seconds) + "</span></p>"
     );
   }
@@ -352,7 +395,8 @@
     if (!result) {
       var level = (data && data.level) || 1;
       result = OWG.statistics.latestAttempt(level) || {
-        level: level, correct: 0, wrong: 0, timeTaken: OWG.game.LEVELS[level].seconds
+        level: level, correct: 0, wrong: 0,
+        timeTaken: OWG.game.LEVELS[level] ? OWG.game.LEVELS[level].seconds : 0
       };
     }
     return result;
@@ -404,12 +448,15 @@
 
   function renderThreeWrong(data) {
     var result = resultFrom(data);
-    var level = result.level;
+    var isInfinity = !!result.infinity;
 
     app.innerHTML =
       '<div class="screen screen--center" data-screen="threeWrong">' +
       resultBrand() +
-      timeChip(result.timeTaken) +
+      (isInfinity
+        // Infinity Mode ended on the third wrong: show how long the player stayed.
+        ? timeChip(result.timeStayed, "Time stayed")
+        : timeChip(result.timeTaken)) +
       '<img class="result-art result-art--stamp" src="assets/images/lost-stamp.svg" ' +
       'alt="Lost" width="300" height="300">' +
       '<p class="loss-message"><span class="accent">' + result.wrong + " wrong answers</span><br>" +
@@ -463,6 +510,23 @@
         "</span>" + badge +
         "</button>";
     }
+
+    // Infinity Mode card — unlocked only after the FINAL level is completed,
+    // so it never interferes with the regular six-level flow.
+    var infinityUnlocked = OWG.statistics.isInfinityUnlocked();
+    cards +=
+      '<button type="button" class="level-card level-card--infinity"' +
+      (infinityUnlocked ? "" : " disabled") +
+      ' data-action="choose-infinity">' +
+      "<span>" +
+      '<span class="level-number">Infinity</span>' +
+      '<span class="level-card-meta">' + OWG.game.INFINITY.wordsPerRound +
+      " words | counts up | ends on 3 wrong</span>" +
+      "</span>" +
+      (infinityUnlocked
+        ? '<span class="badge badge--ready">Ready</span>'
+        : '<span class="badge badge--locked">Locked</span>') +
+      "</button>";
 
     app.innerHTML =
       '<div class="screen screen--center" data-screen="chooseLevel">' +
@@ -563,7 +627,7 @@
         break;
 
       case "stats-next":
-        if (statsIndex < OWG.statistics.ALL_LEVELS.length - 1) statsIndex++;
+        if (statsIndex < OWG.statistics.ALL_RECORDS.length - 1) statsIndex++;
         render("statistics", { keepIndex: true });
         break;
 
@@ -586,7 +650,12 @@
         break;
 
       case "retry":
-        OWG.navigation.retryLevel(OWG.navigation.current.data.level);
+        // A finished Infinity Mode run retries the mode itself.
+        if (OWG.navigation.current.data && OWG.navigation.current.data.infinity) {
+          OWG.navigation.retryInfinity();
+        } else {
+          OWG.navigation.retryLevel(OWG.navigation.current.data.level);
+        }
         break;
 
       case "continue":
@@ -606,6 +675,10 @@
         OWG.navigation.startLevel(level); // refuses locked levels itself
         break;
       }
+
+      case "choose-infinity":
+        OWG.navigation.startInfinity(); // refuses locked state itself
+        break;
 
       case "choose-home":
         OWG.navigation.goHome();
