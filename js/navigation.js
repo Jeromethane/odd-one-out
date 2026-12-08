@@ -8,7 +8,7 @@
      start            2. Start Page after username entry (same screen, filled)
      home             3. Main Home Page
      statistics       4. Statistics Page
-     gameplay         5. Level 1 page  (Levels 2-6 reuse the same screen)
+     gameplay         5. Level 1 page  (Levels 2-6 and Infinity Mode reuse the same screen)
      (feedback is drawn in place on the gameplay screen — screens 6 and 7)
      levelComplete    8. Level Completed
      timeOver         9. Level Lost (Time Over)
@@ -75,12 +75,35 @@
       this.startLevel(level);
     },
 
+    /* --- Infinity Mode (unlocked after the final level) ----------------- */
+
+    /** Start Infinity Mode only if it is unlocked; locked never starts. */
+    startInfinity: function () {
+      if (!OWG.statistics.isInfinityUnlocked()) return false;
+      this.go("gameplay", { infinity: true });
+      return true;
+    },
+
+    retryInfinity: function () {
+      return this.startInfinity();
+    },
+
+    /**
+     * Called by the app when a run of Infinity Mode ends (always the third
+     * wrong answer). The result has already been saved by the app.
+     */
+    afterInfinityEnd: function (result) {
+      this.go("threeWrong", { infinity: true, result: result });
+    },
+
     /**
      * Called by the app when a level ends (win or loss). The attempt has
      * already been recorded by the app at this point.
      */
     afterLevelEnd: function (result) {
-      if (result.outcome === "win") {
+      if (result.infinity) {
+        this.afterInfinityEnd(result);
+      } else if (result.outcome === "win") {
         this.go("levelComplete", { level: result.level, result: result });
       } else if (result.reason === "time") {
         this.go("timeOver", { level: result.level, result: result });
