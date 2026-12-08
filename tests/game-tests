@@ -1,15 +1,17 @@
 # Odd Word Game — Test Report
 
-**Latest run: 6 December 2026 — Levels 4–6 update** (sections 1 and 5).
+**Latest run: 8 December 2026 — Infinity Mode + admin/privacy update**
+(sections 1 and 6).
+**Levels 4–6 run: 6 December 2026** (section 5).
 **Baseline run: 18 October 2026** — the original three-level game (sections
 2–4, kept as the original evidence).
 
 Environment: Windows, Chromium-based browser, served locally at
 `http://127.0.0.1:8000/odd-word-game/` (a local server so the app is exercised
-under a repository **sub-path**, exactly like GitHub Pages). The 6 December run
-used `http://127.0.0.1:8001/odd-word-game/` — the same project served by an
-extra local server that sends `Cache-Control: no-store`, so the browser could
-not reuse stale cached JavaScript.
+under a repository **sub-path**, exactly like GitHub Pages). The 6 December and
+8 December runs used `http://127.0.0.1:8001/odd-word-game/` — the same project
+served by an extra local server that sends `Cache-Control: no-store`, so the
+browser could not reuse stale cached JavaScript.
 
 Everything in this report was actually executed. Nothing here is predicted or
 assumed.
@@ -21,33 +23,45 @@ assumed.
 - **How it was run:** opened `http://127.0.0.1:8001/odd-word-game/tests/test-runner.html`
   in the browser, waited for the runner to finish, then read
   `window.__TEST_RESULTS__` from the page.
-- **Result (6 December 2026, after the Levels 4–6 update):**
+- **Result (8 December 2026, after the Infinity Mode + admin/privacy update):**
 
 | Metric | Value |
 |--------|-------|
-| Total tests | 54 |
-| Passed | **54** |
+| Total tests | 62 |
+| Passed | **62** |
 | Failed | **0** |
-| Page title | `TESTS PASSED (54/54)` |
+| Page title | `TESTS PASSED (62/62)` |
 | Failures list | empty |
 
-The suite grew from the original 47 tests to **54** when Levels 4–6 were
-added: four new tests — **D8** (attempts for Levels 4–6 accepted, Level 7
-rejected), **E5** (a pre-Levels-4 save continues at Level 4 without losing
-data), **F9** (Level 6: 9 words, 30-second clock, ends after 5 correct) and
-**G15** (Continue walks 3 → 4 → 5 → 6 and All-Complete opens only after
-Level 6) — plus three new per-level round-generation tests (**C41, C51, C61**:
-400 valid rounds each for Levels 4, 5 and 6).
+The suite was run **twice in a row with the same result (62/62)**.
 
-One real failure was found and fixed during this run: the Statistics "next
-record" arrow was still clamped at Level 3 in `app.js`
-(`if (statsIndex < 2)`), so the arrows could not reach the Level 4–6 records.
-It now clamps at the last level; the re-run passed **54/54**. (An earlier
-attempt also failed because the browser was serving cached JavaScript — that
-was an environment issue, fixed by serving with `no-store`, not a code change.)
+The suite grew 54 → **62** with the Infinity Mode update — eight new tests:
 
-On the baseline run (18 October 2026, three levels) the same suite reported
-**47/47 PASS** and was re-run after the final CSS change with the same result.
+| Test | What it proves |
+|------|----------------|
+| **B2** | Infinity rules: 9 words (8 + 1), maxWrong 2, advanced pool, unreachable target — and Infinity stays out of `LEVEL_ORDER`/`ALL_LEVELS` (6 records + 1 Infinity record) |
+| **C7** | 400 generated Infinity rounds are all valid (no duplicates, correct groups, exclusions respected, odd word in every position) |
+| **D9** | Infinity results save in their own storage slot, never touch attempts/completed/seq/totals; corrupt records are dropped; old saves without the field load fine |
+| **E6** | Infinity unlocks **only after Level 6**; `nextLevel`, `x / 6`, `ALL_LEVELS` and the "All levels completed!" home message are unchanged |
+| **F10** | Count-up clock (00:00 → 02:00 after a 2-minute jump), **no time limit ever ends the run**, the 3rd wrong ends it exactly once with `timeStayed`, result saved, no level attempt recorded |
+| **G16** | Choose Level shows 7 cards with Infinity `READY` after Level 6; Infinity plays (9 tiles, `00:00`, `Infinity` chip, no countdown track); third wrong → end screen with "Time stayed"; progress untouched; All-Complete still follows Level 6 |
+| **G17** | Statistics: Infinity record titled "Infinity Record" with **"Time stayed"**; levels keep **"Time Taken"**; still `x / 6` |
+| **G18** | Start page privacy notice (`#privacy-notice`) explains username, local storage, "Nothing is sent to a server" and why progress is kept; Statistics repeats "never uploaded" |
+
+Failures actually observed and fixed during this update:
+
+- **Game bug (real):** `startNextRound` still called `generateRound(state.level)`,
+  which throws `Unknown level: infinity` — so the second Infinity round never
+  started and the mode froze after one answer (exposed by F10/G16). Fixed to
+  generate from `state.config`, which covers levels and Infinity alike.
+- **Test-harness issues (3):** "Time Taken" was asserted on records that were
+  empty for the seeded player (G8/G17), and G17 held a stale arrow-button
+  reference across re-renders. The tests were corrected; the re-run passed
+  **62/62**, twice.
+
+Earlier runs kept as history: **54/54** on 6 December 2026 after Levels 4–6
+(one real failure fixed: the Statistics arrow clamp `statsIndex < 2`) and
+**47/47** on the 18 October 2026 baseline.
 
 The suite covers (grouped): word-bank integrity (180 categories, ids 1–180,
 no duplicate words), round generation (4+1 / 6+1 / 8+1 words, odd word from a
@@ -60,10 +74,11 @@ the full unlock chain 1 → 6 and legacy saves, navigation between all screens,
 the start-form validation states, and the DOM contract each screen must satisfy
 (`#username-form`, `#word-grid`, `.word-tile[data-word-index]`, `#timer-text`,
 `#correct-count`, `#wrong-count`, `#feedback`, `#total-correct`,
-`#total-wrong`, `#levels-completed-count`, `#change-username-form`, and the
-action names `play`, `statistics`, `go-home`, `stats-prev`, `stats-next`,
-`change-username`, `cancel-username-change`, `retry`, `continue`, `all-yes`,
-`all-no`, `choose-level`, `choose-home`, `home2-play`, `home2-back`).
+`#total-wrong`, `#levels-completed-count`, `#change-username-form`,
+`#privacy-notice`, and the action names `play`, `statistics`, `go-home`,
+`stats-prev`, `stats-next`, `change-username`, `cancel-username-change`,
+`retry`, `continue`, `all-yes`, `all-no`, `choose-level`, `choose-infinity`,
+`choose-home`, `home2-play`, `home2-back`).
 
 ## 2. Manual browser walkthrough (scripted in-page, real app)
 
@@ -237,3 +252,79 @@ Repeated the phone-width check from section 4 in a **360 × 640 iframe**:
 - Levels 4–6 were not played through in real time end-to-end (the 60 s and
   30 s countdowns were not waited out); timer behaviour for them is covered by
   the fake-clock tests (F5, F6, F9).
+
+## 6. Infinity Mode + admin/privacy update run (8 December 2026)
+
+### 6.1 Automated
+
+See section 1: **62/62 PASS** (`TESTS PASSED (62/62)`), zero failures, run
+**twice consecutively**, after fixing the one real game bug the new tests
+exposed (`startNextRound` threw `Unknown level: infinity`) and three
+test-harness issues.
+
+### 6.2 Manual verification (scripted in-page, real app, real DOM + storage)
+
+Driven by clicking the real buttons/tiles; screenshots captured for each
+screen:
+
+- **Unlock & flow:** seeded a player with `completedLevels [1..6]` → Home
+  shows **"All levels completed!"**; **Choose Level** lists **7 cards** —
+  Levels 1–6 `COMPLETED`, the **INFINITY** card
+  (`9 words | counts up | ends on 3 wrong`) `READY` and clickable (screenshot).
+  A fresh/locked player's Infinity card is `LOCKED` and `startInfinity()`
+  returns `false` (test G10).
+- **Infinity gameplay:** clicking the card opens gameplay with **9 tiles**,
+  HUD chip **`Infinity`**, clock **counting up** (observed at `00:39` mid-run),
+  `9 Words`, score counters, and **no countdown track** (screenshot).
+- **Ending:** three wrong taps → **Three Wrong Answers** screen showing
+  **`TIME STAYED 00:59`**, `3 WRONG ANSWERS`, `0 ANSWERS WERE CORRECT`, the
+  LOST stamp and **RETRY** (screenshot). Storage afterwards:
+  `infinity = { plays: 1, correct: 0, wrong: 3, rounds: 3, timeStayed: 59 }`,
+  attempts **unchanged (1)**, `completedLevels` **unchanged [1..6]**.
+- **Six-level flow intact:** `continueFromComplete(6)` still opens **All
+  Levels Completed**; Statistics still shows **`6 / 6`**.
+- **Statistics:** arrows walk Level 1 → … → Level 6 → **INFINITY RECORD »**
+  with `Correct Answers 0`, `Wrong Answers 3`, **`Time stayed 0 min 59 s`**
+  (no "Time Taken" anywhere on that record), the local-only privacy line, and
+  the right arrow disabled only on the last record (screenshot).
+- **Levels unaffected:** starting Level 1 afterwards gives 5 tiles, chip
+  `Level 1`, timer **`03:00`** and the countdown track present (screenshot of
+  gameplay states taken during the run).
+- **Privacy notice:** the Start page shows `#privacy-notice` —
+  "Your data stays with you. This game saves your username, your finished
+  levels and your statistics (including your Infinity Mode result) only in
+  this browser's local storage … Nothing is sent to a server … Clearing your
+  browser data … starts you fresh." (screenshot); Statistics repeats
+  "Saved only in this browser on this device — never uploaded."
+- **Admin page:** `admin.html` opens with the **"Backend not configured"**
+  setup panel visible, login/data panels hidden (because `API_BASE` is empty),
+  `noindex` meta present, and a link to `docs/backend-and-admin.md` — it
+  displays **no player data** and contains no password/key (verified in the
+  rendered source).
+- **Console** on the game page after the whole walkthrough: **0 errors**.
+
+### 6.3 What the backend explanation covers (docs/backend-and-admin.md)
+
+Written after inspecting the project: why `localStorage` (per-browser,
+per-browser only, zero network calls in the codebase) can never aggregate
+players; the four required pieces (central database, HTTPS API, server-side
+admin authentication, player consent); three concrete options with a
+recommendation (Supabase / Firebase / small self-hosted API); a portable SQL
+schema; the exact `/admin/login` + `/admin/players` contract `js/admin.js`
+speaks; security rules (no secrets in the repo, no data without a valid
+server-issued session, RLS/rules enforced server-side); opt-in sync guidance
+and a privacy/retention checklist. GitHub Pages can host only the static
+game — the API must live on a separate service.
+
+### 6.4 Not covered in this run
+
+- No backend was deployed, so the admin data table was **not** exercised
+  against a live API (by design: the page refuses to show anything until
+  `API_BASE` is configured).
+- Infinity sessions longer than the observed ~1 minute were not played in
+  real time; the count-up behaviour over longer spans is covered by the
+  fake-clock test (F10 jumps 120 s and checks the clock and the "never ends
+  by time" rule).
+- The 360 × 640 responsive check was not repeated for the Infinity screens
+  this run (the Infinity HUD/grid reuse the proven Level-6 layout; the 7th
+  Choose Level card is the same card component).
