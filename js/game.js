@@ -3,8 +3,10 @@
    The heart of the game:
      • one central configuration object for all six levels
      • round generation (4+1 / 6+1 / 8+1 words) with ambiguity protection
+     • the Infinity Mode configuration (endless rounds, count-up timer)
      • unbiased Fisher–Yates shuffling
-     • a timestamp-based countdown timer that keeps running during feedback
+     • a timestamp-based timer that counts DOWN for levels and UP in
+       Infinity Mode, and keeps running during feedback
      • the answer state machine (answering -> feedback -> next round / end)
 
    This module never touches the DOM. It reports what happened through
@@ -38,6 +40,28 @@
      so no other module ever has to hard-code how many levels exist. */
   var LEVEL_ORDER = Object.keys(LEVELS).map(Number).sort(function (a, b) { return a - b; });
   var LAST_LEVEL = LEVEL_ORDER[LEVEL_ORDER.length - 1];
+
+  /* ----------------------------------------------------------------------
+     INFINITY MODE — the endless bonus mode unlocked after Level 6.
+       • Same round setup as Level 6: 9 words (8 main + 1 odd) from the
+         advanced category pool.
+       • The timer COUNTS UP instead of down — there is no time limit.
+       • The mode only ends when the player makes a third wrong answer
+         (maxWrong: 2, exactly like the levels).
+       • `required` is Infinity so the win branch can never trigger; there
+         is no "target" to reach in an endless mode.
+       Infinity Mode is deliberately NOT part of LEVELS: it never appears in
+       LEVEL_ORDER, never counts toward "Levels completed x / 6" and never
+       affects the regular six-level completion flow.
+     ---------------------------------------------------------------------- */
+  var INFINITY = {
+    mode: "infinity",
+    group: "advanced",     // the same category pool Level 6 draws from
+    wordsPerRound: 9,      // 8 main-category words + 1 odd word
+    mainCount: 8,
+    maxWrong: 2,           // the third wrong answer ends the mode
+    required: Infinity     // unreachable — the only ending is 3 wrong
+  };
 
   /* Timing values (milliseconds). Exposed so the test suite can shorten them. */
   var TIMING = {
@@ -224,11 +248,12 @@
   var pairCache = {};
 
   /**
-   * Build every safe (main, odd) category pair for one level.
+   * Build every safe (main, odd) category pair for one round configuration
+   * (a level, or the Infinity Mode config).
    *
-   * Main category: must live in this level's difficulty group AND contain at
-   *   least mainCount distinct words (Levels 3-6 need eight words, so a
-   *   category with only five can never be the MAIN category).
+   * Main category: must live in the config's difficulty group AND contain at
+   *   least mainCount distinct words (Levels 3-6 and Infinity Mode need eight
+   *   words, so a category with only five can never be the MAIN category).
    * Odd category: any category of the same difficulty group with at least one
    *   word. Small categories are still allowed here — they only have to supply
    *   the single odd word.
@@ -236,8 +261,7 @@
    * If the difficulty group somehow produces no safe pair at all, we widen the
    * search to the complete 180-category bank instead of crashing.
    */
-  function buildValidPairs(level, useWholeBank) {
-    var config = LEVELS[level];
+  function buildValidPairsForConfig(config, useWholeBank) {
     var bank = OWG.WORD_BANK || [];
 
     function inScope(category) {
@@ -264,19 +288,18 @@
 
     // Safety net: never return an empty list while the bank still has data.
     if (pairs.length === 0 && !useWholeBank && bank.length > 0) {
-      return buildValidPairs(level, true);
+      return buildValidPairsForConfig(config, true);
     }
     return pairs;
   }
 
-  function pairCacheKey(level) {
-    var config = LEVELS[level];
+  function pairCacheKey(config) {
     return config.group + ":" + config.mainCount;
   }
 
-  function validPairsFor(level) {
-    var key = pairCacheKey(level);
-    if (!pairCache[key]) pairCache[key] = buildValidPairs(level);
+  function validPairsFor(config) {
+    var key = pairCacheKey(config);
+    if (!pairCache[key]) pairCache[key] = buildValidPairsForConfig(config, false);
     return pairCache[key];
   }
 
@@ -286,19 +309,16 @@
   }
 
   /**
-   * Create one round for a level.
+   * Create one round for a configuration (a level number, or INFINITY).
    * Level 1: 4 words from one category + 1 word from another = 5 words.
-   * Level 2: 6 + 1 = 7.  Levels 3-6: 8 + 1 = 9.
+   * Level 2: 6 + 1 = 7.  Levels 3-6 and Infinity Mode: 8 + 1 = 9.
    * Returns { words, oddIndex, mainCategory, oddCategory }.
    * oddIndex is only used internally to validate the player's tap — it is
    * never shown in the interface.
    */
-  function generateRound(level, lastMainId) {
-    var config = LEVELS[level];
-    if (!config) throw new Error("Unknown level: " + level);
-
-    var pairs = validPairsFor(level);
-    if (pairs.length === 0) throw new Error("No valid category pairs available for level " + level);
+  function generateRoundFrom(config, lastMainId) {
+    var pairs = validPairsFor(config);
+    if (pairs.length === 0) throw new Error("No valid category pairs available");
 
     // Random order, but pairs using the previous round's main category are
     // pushed to the back so consecutive rounds usually look different.
@@ -341,7 +361,18 @@
       }
     }
 
-    throw new Error("Could not generate a valid round for level " + level);
+    throw new Error("Could not generate a valid round");
+  }
+
+  /** Create one round for a level number (public API used by the tests). */
+  function generateRound(level, lastMainId) {
+    if (!LEVELS[level]) throw new Error("Unknown level: " + level);
+    return generateRoundFrom(LEVELS[level], lastMainId);
+  }
+
+  /** Create one round for Infinity Mode (same rules as Level 6). */
+  function generateInfinityRound(lastMainId) {
+    return generateRoundFrom(INFINITY, lastMainId);
   }
 
   /* ----------------------------------------------------------------------
@@ -368,21 +399,26 @@
 
   function remainingSeconds() {
     if (!state) return 0;
+    // Infinity Mode counts UP: the HUD shows how long the player has stayed.
+    if (state.infinity) return elapsedSeconds();
     return Math.max(0, Math.ceil((state.endAt - now()) / 1000));
   }
 
   function elapsedSeconds() {
     if (!state) return 0;
+    // For Infinity Mode state.endAt is Infinity (until the run ends), so this
+    // is simply "now - startedAt" while the mode is running.
     var end = Math.min(now(), state.endAt);
     return Math.max(0, Math.round((end - state.startedAt) / 1000));
   }
 
-  /** Called on every timer tick. Ends the level when time is up. */
+  /** Called on every timer tick. Ends a level when time is up.
+   *  Infinity Mode has no time limit, so it never ends here. */
   function checkTimer() {
     if (!state || state.phase === "ended" || state.phase === "ending") return;
     var left = remainingSeconds();
     if (callbacks && callbacks.onTick) callbacks.onTick(left);
-    if (left <= 0) finishLevel("time");
+    if (!state.infinity && left <= 0) finishLevel("time");
   }
 
   /**
@@ -398,13 +434,17 @@
 
     var result = {
       level: state.level,
+      infinity: !!state.infinity,
       outcome: reason === "target" ? "win" : "loss",
       reason: reason,
       correct: state.correct,
       wrong: state.wrong,
       rounds: state.rounds,
-      timeTaken: reason === "time" ? LEVELS[state.level].seconds : elapsedSeconds()
+      timeTaken: reason === "time" ? state.config.seconds : elapsedSeconds()
     };
+    // Infinity Mode has no "time taken" — the meaningful number is how long
+    // the player stayed in the mode before the third wrong answer.
+    if (state.infinity) result.timeStayed = result.timeTaken;
 
     if (callbacks && callbacks.onEnd) callbacks.onEnd(result);
   }
@@ -412,19 +452,54 @@
   /** Start the next round. Guarded against running after the level ended. */
   function startNextRound() {
     if (!state || state.ended) return;
-    state.round = generateRound(state.level, state.lastMainId);
+    // state.config covers levels AND Infinity Mode ("infinity" is not a level).
+    state.round = generateRoundFrom(state.config, state.lastMainId);
     state.lastMainId = state.round.mainCategory.id;
     state.phase = "answering";
     if (callbacks && callbacks.onRound) callbacks.onRound(state.round);
+  }
+
+  /* Shared start-up for a level and for Infinity Mode. */
+  function beginRun(config, levelKey, cbs) {
+    callbacks = cbs || {};
+    var isInfinity = levelKey === "infinity";
+    state = {
+      level: levelKey,
+      infinity: isInfinity,
+      config: config,
+      correct: 0,
+      wrong: 0,
+      rounds: 0,
+      startedAt: now(),
+      // Infinity Mode has no deadline: the clock counts up from 0.
+      endAt: isInfinity ? Infinity : now() + config.seconds * 1000,
+      timerId: null,
+      pendingId: null,
+      phase: "answering",
+      ended: false,
+      lastMainId: null,
+      round: null
+    };
+
+    state.round = generateRoundFrom(config, null);
+    state.lastMainId = state.round.mainCategory.id;
+
+    if (callbacks.onStart) callbacks.onStart(state.round);
+    if (callbacks.onTick) callbacks.onTick(isInfinity ? 0 : config.seconds);
+
+    state.timerId = window.setInterval(checkTimer, TIMING.TICK_MS);
+    return state.round;
   }
 
   var game = {
     LEVELS: LEVELS,
     LEVEL_ORDER: LEVEL_ORDER,
     LAST_LEVEL: LAST_LEVEL,
+    INFINITY: INFINITY,
     TIMING: TIMING,
     EXCLUDED_PAIRS: EXCLUDED_PAIRS,
     generateRound: generateRound,
+    generateInfinityRound: generateInfinityRound,
     clearPairCache: clearPairCache,
     checkTimer: checkTimer,
 
@@ -440,32 +515,17 @@
     start: function (level, cbs) {
       this.stop(); // never allow two levels at once
       if (!LEVELS[level]) throw new Error("Unknown level: " + level);
+      return beginRun(LEVELS[level], level, cbs);
+    },
 
-      var config = LEVELS[level];
-      callbacks = cbs || {};
-      state = {
-        level: level,
-        correct: 0,
-        wrong: 0,
-        rounds: 0,
-        startedAt: now(),
-        endAt: now() + config.seconds * 1000,
-        timerId: null,
-        pendingId: null,
-        phase: "answering",
-        ended: false,
-        lastMainId: null,
-        round: null
-      };
-
-      state.round = generateRound(level, null);
-      state.lastMainId = state.round.mainCategory.id;
-
-      if (callbacks.onStart) callbacks.onStart(state.round);
-      if (callbacks.onTick) callbacks.onTick(config.seconds);
-
-      state.timerId = window.setInterval(checkTimer, TIMING.TICK_MS);
-      return state.round;
+    /**
+     * Begin Infinity Mode: endless rounds, the timer counts up, and the only
+     * ending is a third wrong answer.
+     * callbacks: same shape as start(); onTick receives elapsed seconds.
+     */
+    startInfinity: function (cbs) {
+      this.stop(); // never allow two runs at once
+      return beginRun(INFINITY, "infinity", cbs);
     },
 
     /**
@@ -478,7 +538,7 @@
       if (state.phase !== "answering") return null;
       if (index !== Math.round(index) || index < 0 || index >= state.round.words.length) return null;
 
-      var config = LEVELS[state.level];
+      var config = state.config;
       state.phase = "feedback";
       state.rounds++;
 
@@ -486,7 +546,8 @@
       if (isCorrect) state.correct++;
       else state.wrong++;
 
-      var reachedTarget = state.correct >= config.required;
+      // Infinity Mode has no target — it only ever ends on the third wrong.
+      var reachedTarget = !state.infinity && state.correct >= config.required;
       var tooManyWrong = state.wrong > config.maxWrong; // the 3rd wrong answer
       var terminal = reachedTarget || tooManyWrong;
 
@@ -540,6 +601,7 @@
       if (!state) return null;
       return {
         level: state.level,
+        infinity: !!state.infinity,
         correct: state.correct,
         wrong: state.wrong,
         rounds: state.rounds,
