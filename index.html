@@ -67,12 +67,16 @@
   <!-- Script order matters: the word bank loads first, then storage, then
        game logic (it holds the central level configuration), then
        statistics (which reads that configuration), then navigation, then
-       the app renderer. -->
+       the optional Supabase sharing layer (config -> tiny client ->
+       consent/push), then the app renderer. -->
   <script src="js/wordbank.js"></script>
   <script src="js/storage.js"></script>
   <script src="js/game.js"></script>
   <script src="js/statistics.js"></script>
   <script src="js/navigation.js"></script>
+  <script src="js/supabase-config.js"></script>
+  <script src="js/supabase-core.js"></script>
+  <script src="js/supabase-sync.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
