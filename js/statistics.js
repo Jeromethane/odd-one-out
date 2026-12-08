@@ -13,8 +13,13 @@
      Statistics and Choose Level. (game.js loads before this file.) */
   var ALL_LEVELS = OWG.game.LEVEL_ORDER.slice();
 
+  /* The Statistics page browses one record per level PLUS one Infinity Mode
+     record, so there are ALL_LEVELS.length + 1 stops on the arrow carousel. */
+  var ALL_RECORDS = ALL_LEVELS.concat(["infinity"]);
+
   var statistics = {
     ALL_LEVELS: ALL_LEVELS,
+    ALL_RECORDS: ALL_RECORDS,
 
     /** How many levels the player has completed (0..totalLevels). */
     levelsCompleted: function () {
@@ -76,6 +81,32 @@
     /** Most recent finished attempt for a level (win or loss), or null. */
     latestAttempt: function (level) {
       return OWG.storage.getLatestAttempt(level);
+    },
+
+    /**
+     * INFINITY MODE
+     * The endless bonus mode opens only after the FINAL level has been
+     * completed. It is not part of ALL_LEVELS: it never counts toward
+     * "Levels completed x / 6" and never changes nextLevel().
+     */
+    isInfinityUnlocked: function () {
+      return OWG.storage.isLevelCompleted(OWG.game.LAST_LEVEL);
+    },
+
+    /** The saved Infinity Mode result (latest run), or null. */
+    infinityRecord: function () {
+      return OWG.storage.getInfinity();
+    },
+
+    /**
+     * One entry of the Statistics carousel.
+     * `record` is a level number (1..6) or the string "infinity".
+     * Level records hold an attempt object; the Infinity record holds the
+     * stored Infinity result (whose duration field is timeStayed).
+     */
+    latestRecord: function (record) {
+      if (record === "infinity") return this.infinityRecord();
+      return this.latestAttempt(record);
     },
 
     /** Data for the Home page: text + per-level chips. */
