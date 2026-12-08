@@ -1,9 +1,11 @@
-# Central storage & admin access — what backend this game needs
+# Central storage & admin access — how Supabase is wired into this game
 
 This document explains **why the game cannot collect players' results by
-itself**, and **what backend/database you must add** to make an admin-only
-view of every player's username and statistics possible. It also documents
-the exact API that the shipped `admin.html` page talks to.
+itself**, and **how the Supabase connection implemented in this project
+works**: the database schema, the security policies, the request flows, and
+the rules that keep every secret out of the repository. The step-by-step
+beginner setup lives in `README.md`; the runnable SQL is in
+`docs/supabase-schema.sql`.
 
 ---
 
@@ -13,241 +15,235 @@ the exact API that the shipped `admin.html` page talks to.
 |---|---|
 | All player data lives in `localStorage` under the single key `oddwordgame.data.v1` | `js/storage.js` |
 | Saved shape: `username`, `completedLevels[]`, `seq`, `attempts[]`, `infinity` (latest run) | `js/storage.js` header comment |
-| The game **never** makes a network request of any kind — no `fetch`, no XHR, no cookies, no analytics | `js/*.js` |
+| The game works fully offline: its only network use is the **optional**, consent-gated Supabase sync | `js/supabase-sync.js` |
 | `localStorage` is scoped to **one browser profile on one device**; it is not synced anywhere | browser platform behaviour |
 | The site is static HTML/CSS/JS served by **GitHub Pages** | `index.html`, repo `jeromethane/odd-one-out` |
-| `admin.html` + `js/admin.js` are a viewer only: no database, no password, no key inside them | `admin.html`, `js/admin.js` |
+| `admin.html` + `js/admin.js` read player rows from Supabase **after** an admin sign-in | `admin.html`, `js/admin.js` |
 
-**Consequence:** two players on two laptops produce two independent
-`oddwordgame.data.v1` entries that never meet. No amount of front-end code
-can change that — collecting everyone's results *requires server-side
-storage*.
+**Consequence without a backend:** two players on two laptops produce two
+independent `oddwordgame.data.v1` entries that never meet. No amount of
+front-end code can change that — collecting everyone's results *requires
+server-side storage*. That is what Supabase provides here.
 
 ---
 
-## 2. What is required (the pieces)
+## 2. The architecture now implemented
 
-To see "usernames and game statistics across all players" you need **four**
-things, none of which GitHub Pages can provide (it only serves static
-files):
+```
+   PLAYER DEVICE                         SUPABASE (your project)
+ ┌──────────────────────┐               ┌──────────────────────────────┐
+ │ index.html           │   HTTPS only  │ Auth  /auth/v1               │
+ │  js/supabase-config.js│ ───────────▶ │  • anonymous sign-in (player)│
+ │  js/supabase-core.js │  public anon  │  • password sign-in (admin)  │
+ │  js/supabase-sync.js │  key only     │                              │
+ │                      │               │ Data API  /rest/v1           │
+ │  consent BEFORE any  │  POST row     │  players      (RLS enforced) │
+ │  request is sent     │ ───────────▶ │  admin_users  (RLS enforced) │
+ └──────────────────────┘               └──────────────▲───────────────┘
+                                                       │ Bearer session
+ ┌──────────────────────┐               ┌──────────────┴───────────────┐
+ │ admin.html           │   HTTPS only  │ Supabase Auth issues the     │
+ │  js/admin.js         │ ───────────▶ │ session AFTER verifying the  │
+ │  (no secrets at all) │  public anon  │ admin's email + password     │
+ └──────────────────────┘  key only     └──────────────────────────────┘
+```
 
-1. **A central database** — one row-set per player (username, levels
-   completed, correct/wrong totals, last played, Infinity result).
-2. **An HTTPS API** — endpoints the admin page calls to read those rows.
-   Requests must be authenticated; unauthenticated requests must get `401`
-   and **zero data**.
-3. **Server-side authentication for the admin** — an admin login whose
-   password/secret is verified *on the server*. The front end may contain a
-   login *form*; it must never contain a password, API key or privileged
-   token.
-4. **A consent + privacy layer for players** — the game must only send a
-   player's data if the player agrees, and the in-game privacy notice must
-   say so. *(Today the game sends nothing; see §7.)*
+Design decisions, and why:
+
+1. **Players authenticate anonymously.** After pressing *"Yes, share my
+   results"*, the device calls Supabase's anonymous sign-in (no email, no
+   password, no personal data — just a random user id). Every later request
+   carries that session's JWT, so the database can enforce *own row only*.
+2. **The admin authenticates with Supabase Auth** (email + password created
+   in the dashboard by you). The password is checked **server-side by
+   Supabase**; this repository never contains it.
+3. **Row Level Security (RLS) is the real firewall.** The public anon key
+   ships in the browser on purpose — it identifies the *project*, not a
+   *user*. Without a valid, authorised session the database returns **zero
+   rows**. Editing or reading any front-end file cannot bypass this.
+4. **No Edge Function and no service_role key are required.** All four
+   operations the project needs (anonymous sign-in, password sign-in, row
+   upsert, row read/delete) are built into Supabase Auth + the Data API and
+   guarded by RLS. The privileged service key therefore **never exists** in
+   the repository, the browser, or any file you must remember to protect.
 
 ### What must NOT be done
 
-- ❌ Hard-coding an admin password or service key in `admin.html`,
-  `js/admin.js` or anywhere in the repository.
-- ❌ An endpoint like `/admin/players?secret=…` — the URL is public in the
-  page source, so anything in the URL is public.
-- ❌ Reading all players from a world-readable database (e.g. a public
-  Firestore collection) — that makes every player's data public.
-- ❌ Hiding the admin page by URL only (`/admin` with no auth) — "security
-  through obscurity" is not access control.
+- ❌ Paste the `service_role` / **secret** key into `js/supabase-config.js`
+  or anywhere else in this repository.
+- ❌ Put an admin password, token or "secret URL" into front-end files — the
+  admin password lives only in your head and as a hash in Supabase Auth.
+- ❌ Add an RLS policy with `to anon` or `using (true)` on `players` — that
+  would make player data world-readable.
+- ❌ Hide the admin page behind an obscure URL only — "security through
+  obscurity" is not access control (the page is `noindex`, which is a bonus,
+  never the protection).
 
 ---
 
-## 3. Recommended architectures (pick one)
+## 3. Database schema & policies (`docs/supabase-schema.sql`)
 
-The game itself stays a static site; the backend is a **separate service**.
-
-### Option A — Supabase (recommended)
-
-Postgres database + authentication + Row Level Security (RLS) in one
-managed project; generous free tier.
-
-- **Database:** Postgres tables `players`, `attempts`, `infinity_runs`.
-- **Auth:** Supabase Auth signs the *admin* in (email/password or OAuth,
-  optionally with MFA). The admin page stores the resulting session JWT in
-  `sessionStorage` — the JWT is issued *by the server*, never authored in
-  the front end.
-- **Security:** RLS policies such as
-  `using (auth.role() = 'authenticated' and auth.jwt()->>'role' = 'admin')`
-  mean the database itself refuses to return rows to anyone else — even if
-  someone discovers the project URL and anon key. The anon key is a
-  *publishable* key, not a secret; the *service_role* key must live only on
-  the server (Edge Function) and must never appear in this repo.
-- **GitHub Pages fit:** Pages keeps hosting the game; a Supabase Edge
-  Function (or the REST API with RLS) provides `/admin/login` +
-  `/admin/players`.
-
-### Option B — Firebase (Firestore + Auth)
-
-Same pattern: Firestore for rows, Firebase Auth for the admin sign-in,
-Security Rules restricting reads to an admin claim
-(`request.auth.token.admin == true`). Rules are enforced server-side; no
-secrets in the front end.
-
-### Option C — Small self-hosted API
-
-A tiny server (Node/Express, Python/FastAPI, Go, or a Cloudflare
-Worker + D1 / Fly.io / Render / Railway app) with:
-
-- SQLite (single instance) or Postgres (managed) for storage,
-- login route that verifies the admin password with a **hash**
-  (bcrypt/argon2) and returns a signed, expiring session token (JWT or
-  HttpOnly cookie),
-- `GET /admin/players` behind that session check,
-- rate limiting on `/admin/login`, HTTPS everywhere, CORS limited to your
-  Pages origin.
-
-This gives full control but you operate the server, patches and backups.
-
-**Recommendation:** Option A unless you already run a server — it is the
-fewest moving parts while still keeping every secret server-side.
-
----
-
-## 4. Suggested schema (Option A/C, portable to Firestore as documents)
+### Tables
 
 ```sql
--- One row per player device/browser that opted in to syncing.
-CREATE TABLE players (
-  id               BIGSERIAL PRIMARY KEY,
-  client_id        TEXT UNIQUE NOT NULL,   -- random id generated in the browser
-  username         TEXT,
-  completed_levels INT[] DEFAULT '{}',
-  correct          INT NOT NULL DEFAULT 0,
-  wrong            INT NOT NULL DEFAULT 0,
-  last_played_at   TIMESTAMPTZ,
-  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+public.admin_users            -- who may READ player rows
+  id    uuid → auth.users     -- the Supabase Auth user id of the admin
+  email text
+  created_at timestamptz
 
--- Optional detail: one row per finished level attempt.
-CREATE TABLE attempts (
-  id          BIGSERIAL PRIMARY KEY,
-  player_id   BIGINT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
-  level       INT NOT NULL CHECK (level BETWEEN 1 AND 6),
-  outcome     TEXT NOT NULL CHECK (outcome IN ('win','loss')),
-  reason      TEXT NOT NULL,
-  correct     INT NOT NULL,
-  wrong       INT NOT NULL,
-  time_taken  INT NOT NULL,             -- seconds
-  ended_at    TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
--- Latest Infinity Mode run per player.
-CREATE TABLE infinity_runs (
-  player_id    BIGINT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
-  plays        INT NOT NULL DEFAULT 1,
-  correct      INT NOT NULL,
-  wrong        INT NOT NULL,
-  time_stayed  INT NOT NULL,            -- seconds — shown as "Time stayed"
-  ended_at     TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX attempts_player_idx ON attempts(player_id, ended_at DESC);
+public.players                -- one row per opted-in device
+  id         uuid
+  user_id    uuid → auth.users  (unique — one row per player session)
+  username   text
+  game_data  jsonb              (the complete local save: username,
+                                 completedLevels, attempts[], infinity)
+  created_at / updated_at timestamptz
 ```
 
----
+`game_data` keeps the exact local shape, so the admin page can show
+completed levels, **every level result** (outcome, correct/wrong, time) and
+the **Infinity Mode record** (plays, correct, wrong, time stayed) without a
+lossy column mapping.
 
-## 5. API contract expected by `admin.html` / `js/admin.js`
+### The five RLS policies (all `to authenticated`)
 
-The shipped admin page is already written against this contract; any
-backend that implements it works without changing the page.
+| # | Policy | Effect |
+|---|--------|--------|
+| 1 | `admin can read own admin row` on `admin_users` | an admin sees their own registration row (needed so policy 5 can match) |
+| 2 | `players read own record` | a player reads **only** `user_id = auth.uid()` |
+| 3 | `players insert own record` | a player inserts **only** with their own `user_id` |
+| 4 | `players update own record` | a player updates **only** their own row |
+| 5 | `admin reads all player records` | a user listed in `admin_users` reads **all** rows |
 
-```
-POST {API_BASE}/admin/login
-  request : { "username": "...", "password": "..." }
-  200     : { "token": "<server-issued, expiring>", "expiresInSeconds": 3600 }
-  401     : { "error": "Invalid credentials" }
+Policies for the same operation are OR-ed, so your admin session matches
+both 2 and 5. A signed-in stranger matches only 2 — their own (empty) row.
+An **unauthenticated** request matches nothing: `select` returns `[]`,
+`insert`/`update`/`delete` are refused.
 
-GET {API_BASE}/admin/players
-  request : Authorization: Bearer <token>
-  200     : { "players": [ {
-              "username": "WordWizard",
-              "completedLevels": [1,2,3],
-              "correct": 42,
-              "wrong": 7,
-              "lastPlayedAt": 1712345678900,
-              "infinity": { "plays": 2, "correct": 30, "timeStayed": 347 } | null
-            } ] }
-  401     : { "error": "Unauthorized" }        -- also for expired/invalid tokens
-```
+### Authorization matrix (what each actor can do)
 
-To use it: host the backend, then set the **plain base URL** (not a
-secret) at the top of `js/admin.js`:
+| Request | Anonymous visitor (anon key, no session) | Opted-in player session | Admin session |
+|---|---|---|---|
+| `GET /rest/v1/players` | **0 rows** | own row only | **all rows** |
+| `POST /rest/v1/players` (upsert) | refused | own row only | refused* |
+| `PATCH` / `DELETE /rest/v1/players` | refused | own row only | refused* |
+| `GET /rest/v1/admin_users` | **0 rows** | 0 rows | own admin row |
+| `POST /auth/v1/token?grant_type=password` | — | — | sign-in (server-checked) |
 
-```js
-var API_BASE = "https://your-backend.example.com";
-```
-
-Until that line is filled in, `admin.html` shows a setup notice and can
-display **no player data at all**.
+\* The admin has no write policies on `players` — the viewer is read-only by
+design; deletions for players who lost their device are done in the
+dashboard (see §8).
 
 ---
 
-## 6. Admin access rules (all four options)
+## 4. Request flows
 
-1. The admin password exists **only in the admin's head and on the
-   server** (stored hashed). It never appears in any file in this repo.
-2. The server issues a short-lived session token *after* verifying
-   credentials; the page keeps it in `sessionStorage` and sends it as a
-   `Bearer` header.
-3. Every data endpoint returns `401` without a valid token — enforced by
-   the database layer (RLS/rules) as well as the API, so a bug in one layer
-   does not expose data.
-4. Responses contain aggregated rows only — never raw browser payloads,
-   IPs or device fingerprints.
-5. The admin page is `noindex` (already set in `admin.html`) and is not
-   linked from the game; obscurity is a bonus, never the protection.
+### Player (only after explicit consent)
 
----
+1. Start page shows the opt-in card (`#sync-optin`) explaining what is
+   shared, why, who can see it and how to stop/delete. **Default = off.**
+2. Player presses *Yes* → `OWG.sync.agree()`:
+   - refuses silently if `js/supabase-config.js` is still empty,
+   - anonymous sign-in (`POST /auth/v1/signup` with `{}`),
+   - stores consent in `oddwordgame.sync.consent.v1`,
+   - upserts the row: `POST /rest/v1/players?on_conflict=user_id` with
+     `Prefer: resolution=merge-duplicates`.
+3. Afterwards the row is refreshed automatically after **every finished
+   level, every Infinity run and every username change**
+   (`OWG.sync.push()` in `js/app.js`) — a no-op while consent is off.
+4. Player presses *Stop sharing & delete my data* on Statistics →
+   `OWG.sync.stopSharing()`:
+   - `DELETE /rest/v1/players?user_id=eq.<uid>` (own row, allowed by RLS),
+   - sign-out of the anonymous session,
+   - consent cleared. **Local game data is never touched**, and re-sharing
+     later simply re-uploads it.
 
-## 7. How player data would reach the backend (opt-in)
+### Admin
 
-The game today **uploads nothing**. If you enable central collection, do it
-as *explicit opt-in*:
-
-1. Add a consent toggle on the Start page (e.g. "Share my results on the
-   leaderboard / for the creator's statistics").
-2. Only then call `POST {API_BASE}/results` with the local record
-   (username, level attempts, Infinity run) over HTTPS.
-3. **Update the privacy notice** (`#privacy-notice` in `js/app.js`) to say
-   exactly what is sent, to whom, why, and how to withdraw (delete the
-   toggle + purge server rows).
-4. Use a random `client_id` per browser, never a fingerprint; treat the
-   username as personal data (erasable on request).
-
----
-
-## 8. Privacy & retention checklist
-
-- [ ] Player data visible **only** to the authenticated admin.
-- [ ] Admin credentials stored server-side hashed; MFA recommended.
-- [ ] No secrets anywhere in the repository (scan before publishing).
-- [ ] HTTPS on every hop; CORS restricted to the game's origin.
-- [ ] Rate-limited login; failed attempts logged.
-- [ ] Retention rule defined (e.g. purge rows idle > 12 months).
-- [ ] A way to delete a player's rows on request.
-- [ ] Privacy notice in the game updated whenever the data flow changes.
+1. `admin.html` loads → setup panel if config is empty, else login form, or
+   straight to the panel if a live session is in `sessionStorage`.
+2. Sign-in → `POST /auth/v1/token?grant_type=password` with the typed
+   email + password (checked by Supabase Auth, never by this code).
+3. The page first reads `admin_users` — if the account is **not registered
+   as an admin it is signed straight back out** and shown a message.
+4. Then `GET /rest/v1/players?select=...&order=updated_at.desc` with the
+   session JWT. RLS returns all rows only because step 3 matched.
+5. Any `401` (expired/revoked token) → one automatic refresh attempt via
+   `grant_type=refresh_token`, otherwise back to the login form. Sign out
+   clears the session.
 
 ---
 
-## 9. Quick-start (Supabase, minimal path)
+## 5. Why no backend function is needed (and when you would add one)
 
-1. Create a Supabase project → run the SQL of §4.
-2. Enable Email/Password auth; create the admin user in the dashboard;
-   store its password in a password manager, not in code.
-3. Enable RLS on all three tables and add an admin-only `SELECT` policy
-   (§3, Option A).
-4. Deploy an Edge Function that exposes `/admin/login`
-   (exchanges Supabase credentials for a short-lived token) and
-   `/admin/players` (queries with the service-role key **inside the
-   function only**).
-5. Put the function's URL into `API_BASE` in `js/admin.js`, publish the
-   site, open `admin.html`, sign in, and you will see every opted-in
-   player's statistics.
+Every requirement — authenticated admin, unauthenticated requests reading
+zero rows, consent-gated writes, deletion on request — is enforced by
+Supabase Auth + RLS, which run on Supabase's servers. There is no server
+code in this repository, so there is **no privileged key to leak**.
 
-**GitHub Pages cannot run any of this itself** — it will keep serving the
-game; the database/API live on the separate service above.
+You would add an Edge Function (holding the `service_role` key **as a
+Supabase secret, never in this repo**) only if you later want, for example:
+
+- server-side aggregation / leaderboards across players,
+- CAPTCHA-protected sign-ups (anonymous sign-ins are rate-limited to 30/hour
+  per IP out of the box; Supabase recommends a CAPTCHA at larger scale),
+- an email-based deletion request workflow.
+
+Sketch for that future: `supabase functions deploy admin-stats` with
+`Authorization: Bearer <user JWT>` verified inside the function via
+`supabase.auth.getUser()`, then query with the service key. Nothing in the
+current game or admin page would change.
+
+Alternatives if you ever leave Supabase: Firebase (Firestore rules with an
+admin claim) or a small self-hosted API behind an HttpOnly session cookie —
+both follow the same pattern: *secrets stay server-side, the database
+refuses unauthorised reads by itself*.
+
+---
+
+## 6. Secrets & configuration checklist
+
+- [x] `js/supabase-config.js` contains only the Project **URL** and the
+      **public anon/publishable key** (both non-secrets) — placeholders
+      until you fill them in.
+- [x] No admin password anywhere in the repository (verified by test H2 of
+      `tests/test-runner.html`, which scans the front-end files for key
+      patterns such as secret-key prefixes and JWTs).
+- [x] No `service_role`/secret key anywhere — the project never uses one.
+- [x] Admin session kept in `sessionStorage` (per tab, gone on close);
+      player session in `localStorage` (needed to keep sharing across
+      refreshes) and removed by *Stop sharing*.
+- [x] `admin.html` is `noindex, nofollow`.
+- [ ] **Your job:** choose a strong admin password in the Supabase
+      dashboard and store it in a password manager — not in any file.
+- [ ] **Your job:** rotate it in the dashboard if it ever leaks.
+
+## 7. Privacy & retention
+
+- Player rows exist **only** while the player is opted in; *Stop sharing*
+  deletes the row immediately from the database.
+- The player-facing notice (`#privacy-notice` + `#sync-optin` on the Start
+  page, share box on Statistics) must be kept in sync with this data flow —
+  it already names Supabase, the creator as the only viewer, and the
+  stop/delete path.
+- Deletion for a player who lost the device: delete their row in
+  Supabase → Table Editor → `players` (or `delete from public.players where
+  username = '...'`), and optionally the auth user under
+  Authentication → Users. Supabase also offers automatic cleanup of stale
+  anonymous users (Dashboard → Authentication → Users → anonymous cleanup).
+- Retention rule suggestion: purge rows whose `updated_at` is older than
+  12 months.
+
+## 8. Troubleshooting
+
+| Symptom | Cause & fix |
+|---|---|
+| Admin page shows "Supabase not connected yet" | `js/supabase-config.js` still has empty placeholders — fill in URL + anon key. |
+| Sign-in says "Anonymous sign-ins are not enabled…" | Dashboard → Authentication → Sign In / Providers → **Anonymous** → enable. |
+| Sign-in says "Email or password is incorrect" | Check the address under Authentication → Users; passwords are case-sensitive. |
+| "This account is not registered as an admin" | The user exists but has no row in `admin_users` — run the last block of `docs/supabase-schema.sql` with that email. |
+| "No players yet" | Correct: nobody has pressed *Yes, share my results* yet (or all stopped sharing). |
+| Player sees "Sharing is not set up in this copy of the game yet" | Same as the first row — config placeholders not filled in. |
+| CORS error in the browser console | Project Settings → API → leave the CORS origin allowlist empty (allows GitHub Pages). |
+| "Too many attempts" when players opt in | Anonymous sign-in rate limit (30/hour/IP) — raise it under Authentication → Rate Limits. |
+| Rows stop updating after a while | Normal: sessions auto-refresh; if refresh fails the player is silently signed out and the next *finished run* re-creates the session. |
