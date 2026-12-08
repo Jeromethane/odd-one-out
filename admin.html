@@ -99,38 +99,59 @@
     .admin-empty { color: var(--c-muted); }
     .admin-note { color: var(--c-muted); font-size: 0.8rem; }
     .admin-scroll { overflow-x: auto; }
+    .admin-detail-btn {
+      background: var(--c-surface-hi);
+      border: 1px solid var(--c-line-soft);
+      border-radius: 8px;
+      color: var(--c-text);
+      padding: 0.3rem 0.7rem;
+      font-size: 0.8rem;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .admin-detail-btn:hover { background: var(--c-line); border-color: var(--c-line); }
+    .admin-detail-row td {
+      background: var(--c-bg-deep);
+      color: var(--c-text);
+      font-size: 0.85rem;
+      line-height: 1.7;
+      border-bottom: 2px solid var(--c-line-soft);
+    }
+    .admin-detail strong { color: var(--c-frame); }
   </style>
 </head>
 <body>
   <main class="admin-wrap">
     <h1>Odd One Out — Admin</h1>
-    <p class="admin-sub">Player statistics · staff only · contains no secrets</p>
+    <p class="admin-sub">Opted-in player statistics · staff only · contains no secrets</p>
 
-    <!-- Shown when no API endpoint is configured in js/admin.js -->
+    <!-- Shown while js/supabase-config.js still has empty placeholders -->
     <section id="admin-setup" class="admin-card" hidden>
-      <h2>Backend not configured</h2>
+      <h2>Supabase not connected yet</h2>
       <p>
         This page is a viewer only: it holds <strong>no database, no admin
         password and no secret key</strong>, so on its own it can show nothing.
-        Player results live in each player's own browser (localStorage) and are
-        never sent anywhere from the game.
+        It reads player statistics from Supabase, and only for players who
+        opted in to sharing from the game.
       </p>
       <p>
-        To see everyone's statistics you must first stand up the central
-        backend described in
-        <code>docs/backend-and-admin.md</code> (database + authenticated API),
-        then put its plain base URL — a URL is not a secret — into
-        <code>API_BASE</code> at the top of <code>js/admin.js</code>.
-        The backend verifies your admin login and only then returns data.
+        To connect it, follow the beginner steps in <code>README.md</code>
+        ("Connect Supabase"): create the Supabase project, run
+        <code>docs/supabase-schema.sql</code> in the SQL editor, create your
+        admin user, then put the <strong>Project URL</strong> and the
+        <strong>public anon key</strong> into
+        <code>js/supabase-config.js</code>. A URL and the anon key are not
+        secrets — the database's security policies are what keep player data
+        private.
       </p>
     </section>
 
-    <!-- Admin login: credentials are typed here and verified SERVER-SIDE. -->
+    <!-- Admin login: credentials are checked by Supabase Auth, SERVER-SIDE. -->
     <section id="admin-login" class="admin-card" hidden>
       <h2>Admin sign in</h2>
       <form id="admin-login-form" class="admin-form" novalidate>
-        <label>Username
-          <input id="admin-username" type="text" autocomplete="username" required>
+        <label>Email
+          <input id="admin-email" type="email" autocomplete="username" required>
         </label>
         <label>Password
           <input id="admin-password" type="password" autocomplete="current-password" required>
@@ -139,8 +160,9 @@
         <p id="admin-login-error" class="admin-error" role="alert"></p>
       </form>
       <p class="admin-note">
-        Credentials are sent only to your backend over HTTPS and checked there.
-        Nothing about the admin is kept in this file or in the page's code.
+        Use the admin email + password you created in the Supabase dashboard
+        (Authentication → Users). The password is verified by Supabase over
+        HTTPS and is never stored in this page, its code, or the repository.
       </p>
     </section>
 
@@ -163,6 +185,7 @@
               <th scope="col">Wrong</th>
               <th scope="col">Last played</th>
               <th scope="col">Infinity</th>
+              <th scope="col">More</th>
             </tr>
           </thead>
           <tbody id="admin-tbody"></tbody>
@@ -172,6 +195,10 @@
     </section>
   </main>
 
+  <!-- Connection settings first (public URL + anon key, never a secret),
+       then the tiny Supabase client, then the page logic. -->
+  <script src="js/supabase-config.js"></script>
+  <script src="js/supabase-core.js"></script>
   <script src="js/admin.js"></script>
 </body>
 </html>
