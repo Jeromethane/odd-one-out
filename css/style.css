@@ -566,6 +566,57 @@ label { display: block; font-weight: 600; margin-bottom: 0.4em; text-align: left
   text-align: center;
 }
 
+/* --- Sharing opt-in card (Supabase) -------------------------------------- */
+.panel--sync {
+  margin-top: 0.9rem;
+  text-align: left;
+}
+.panel--sync .panel-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  justify-content: flex-start;
+  font-size: clamp(1rem, 4vw, 1.2rem);
+}
+.sync-tag {
+  font-family: var(--font-body, "Poppins", sans-serif);
+  font-size: 0.62rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--c-text);
+  background: rgba(0, 190, 98, 0.18);
+  border: 1px solid rgba(0, 190, 98, 0.5);
+  border-radius: 999px;
+  padding: 0.15rem 0.55rem;
+}
+.sync-copy {
+  margin: 0 0 0.8rem;
+  color: var(--c-muted);
+  font-size: 0.8rem;
+  line-height: 1.6;
+  text-align: left;
+}
+.sync-copy strong { color: var(--c-text); }
+.sync-copy em { color: var(--c-text); font-style: normal; font-weight: 600; }
+.sync-status {
+  margin: 0.6rem 0 0;
+  color: var(--c-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  text-align: left;
+}
+.share-box {
+  margin-top: 0.6rem;
+  padding-top: 0.4rem;
+  border-top: 1px dashed var(--c-line-soft);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+}
+.share-box .privacy-mini { margin: 0; }
+
 /* --- Statistics ---------------------------------------------------------- */
 .record-title {
   margin: 0;
@@ -940,6 +991,11 @@ label { display: block; font-weight: 600; margin-bottom: 0.4em; text-align: left
   color: var(--c-line);
   text-shadow: 0 0 16px rgba(38, 156, 239, 0.55);
 }
+/* The HTML hidden attribute must always win — several components (forms,
+   panels, tables) set display:flex/block, which would otherwise override
+   the browser's default [hidden] rule and leave "hidden" elements visible. */
+[hidden] { display: none !important; }
+
 .tap-hint[hidden] { display: none; }
 
 /* --------------------------------------------------------------------------
