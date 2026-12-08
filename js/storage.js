@@ -19,8 +19,20 @@
          timeTaken:  96,                    // seconds of real gameplay
          endedAt:    1712345678900          // Date.now() when the attempt finished
        }
-     ]
+     ],
+     infinity:      null | {                // latest Infinity Mode run (or null)
+         plays:      3,                      // how often the mode was finished
+         correct:    21,
+         wrong:       3,
+         rounds:     24,
+         timeStayed: 347,                   // SECONDS the player stayed in the mode
+         endedAt:    1712345678900
+       }
    }
+
+   Infinity Mode results deliberately live in their own slot: they are NOT
+   attempts, so they never change completedLevels, the lifetime totals or the
+   six-level completion flow.
    ========================================================================== */
 (function () {
   "use strict";
@@ -34,7 +46,8 @@
     username: "",
     completedLevels: [],
     seq: 0,
-    attempts: []
+    attempts: [],
+    infinity: null
   };
 
   /* --- small helpers ---------------------------------------------------- */
@@ -74,6 +87,24 @@
       wrong: Math.round(raw.wrong),
       rounds: Math.round(raw.rounds),
       timeTaken: Math.round(raw.timeTaken),
+      endedAt: isFiniteNumber(raw.endedAt) ? raw.endedAt : Date.now()
+    };
+  }
+
+  /** Validate + clean one saved Infinity Mode result. Returns null if unusable. */
+  function normaliseInfinity(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    if (!isFiniteNumber(raw.correct) || raw.correct < 0) return null;
+    if (!isFiniteNumber(raw.wrong) || raw.wrong < 0) return null;
+    if (!isFiniteNumber(raw.timeStayed) || raw.timeStayed < 0) return null;
+    return {
+      plays: isFiniteNumber(raw.plays) && raw.plays >= 1 ? Math.round(raw.plays) : 1,
+      correct: Math.round(raw.correct),
+      wrong: Math.round(raw.wrong),
+      rounds: isFiniteNumber(raw.rounds) && raw.rounds >= 0
+        ? Math.round(raw.rounds)
+        : Math.round(raw.correct) + Math.round(raw.wrong),
+      timeStayed: Math.round(raw.timeStayed),
       endedAt: isFiniteNumber(raw.endedAt) ? raw.endedAt : Date.now()
     };
   }
@@ -123,6 +154,10 @@
       data.seq = Math.round(parsed.seq);
     }
 
+    if (parsed.infinity) {
+      data.infinity = normaliseInfinity(parsed.infinity);
+    }
+
     // Keep the sequence counter consistent with the stored attempts.
     var highestId = data.attempts.reduce(function (max, attempt) {
       return Math.max(max, attempt.id);
@@ -150,7 +185,8 @@
       username: DEFAULT_DATA.username,
       completedLevels: DEFAULT_DATA.completedLevels.slice(),
       seq: 0,
-      attempts: []
+      attempts: [],
+      infinity: null
     };
   }
 
@@ -177,7 +213,8 @@
         username: data.username,
         completedLevels: data.completedLevels.slice(),
         seq: data.seq,
-        attempts: data.attempts.slice()
+        attempts: data.attempts.slice(),
+        infinity: data.infinity
       };
     },
 
@@ -275,6 +312,34 @@
         },
         { correct: 0, wrong: 0 }
       );
+    },
+
+    /**
+     * Save the result of one FINISHED Infinity Mode run.
+     * Infinity results live in their own slot — they are never added to the
+     * attempt list, so completedLevels, lifetime totals and the unlock chain
+     * are untouched. Returns the stored result.
+     */
+    recordInfinity: function (result) {
+      var data = load();
+      var previous = data.infinity;
+      var stored = normaliseInfinity({
+        plays: (previous ? previous.plays : 0) + 1,
+        correct: result ? result.correct : 0,
+        wrong: result ? result.wrong : 0,
+        rounds: result ? result.rounds : 0,
+        timeStayed: result ? result.timeStayed : 0,
+        endedAt: result ? result.endedAt : Date.now()
+      });
+      if (!stored) return null;
+      data.infinity = stored;
+      save(data);
+      return stored;
+    },
+
+    /** The latest Infinity Mode run, or null if it was never played. */
+    getInfinity: function () {
+      return load().infinity;
     }
   };
 
